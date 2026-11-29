@@ -11,7 +11,6 @@ from __future__ import annotations
 from contextlib import contextmanager
 from pathlib import Path
 import os
-import struct
 import tempfile
 import time
 
@@ -237,13 +236,18 @@ def inspect_recording(path: Path) -> dict:
     frames = 0
     snapshots = {}
     views = []
+    protocol_versions = set()
     while position < len(data):
         if len(data) - position < wire.HEADER_BYTES:
             raise ValueError("Truncated Caliper frame header")
-        length = struct.unpack_from("<I", data, position + 12)[0]
+        # Caliper's header is <IHHHHIIHH: major at byte 4, minor at 6,
+        # and frame length at 12. Use the codec's declared header layout.
+        header = wire.HEADER.unpack_from(data, position)
+        major, minor, length = header[1], header[2], header[5]
         if length < wire.HEADER_BYTES or position + length > len(data):
             raise ValueError("Invalid Caliper frame length")
         message = wire.decode(data[position:position + length])
+        protocol_versions.add((major, minor))
         position += length
         frames += 1
         if isinstance(message, wire.Views):
@@ -257,10 +261,13 @@ def inspect_recording(path: Path) -> dict:
     expected = list(range(1, len(next(iter(snapshots.values()))) + 1))
     if any(steps != expected for steps in snapshots.values()):
         raise ValueError("The recording has inconsistent Caliper step labels")
+    versions = [f"{major}.{minor}" for major, minor in sorted(protocol_versions)]
+    version_label = versions[0] if len(versions) == 1 else str(wire.MAJOR)
     return {"bytes": len(data), "frames": frames, "views": views,
             "steps": expected, "snapshots": sum(map(len, snapshots.values())),
             "snapshots_per_view": {name: len(steps) for name, steps in snapshots.items()},
-            "format": "Caliper Wire Protocol 3.2 frames", "sender": "Caliper Python"}
+            "format": f"Caliper Wire Protocol {version_label} frames",
+            "protocol_versions": versions, "sender": "Caliper Python"}
 
 
 def write_recording(maps: dict[str, np.ndarray], output: Path) -> dict:

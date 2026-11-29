@@ -28,6 +28,7 @@ Each evaluation contains all 18 slabs, with a conditional spatial map and per-ch
 The spatial map is the L2 norm across channels in float32. Slab names, resolutions, channels, 16 attention transformers, and 12 skips match the site.
 Caliper received {18 * count} float32 maps through `caliper.show` and consecutive `caliper.step` calls.
 The adapter checked every received value and step label before it closed `recording.calrec`.
+The recorded frame headers identify the format as {metadata['caliper']['format']}.
 
 Each evaluation also contains a guided x0 estimate before the PNDM update.
 The VAE decoded each estimate at 512 pixels in float32. Lanczos reduction produced the 128-pixel frames.

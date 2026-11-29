@@ -1045,7 +1045,10 @@
         "up3": 51,
         "conv_out": 51
       },
-      "format": "Caliper Wire Protocol 3.2 frames",
+      "format": "Caliper Wire Protocol 3.1 frames",
+      "protocol_versions": [
+        "3.1"
+      ],
       "sender": "Caliper Python"
     }
   },
