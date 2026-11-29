@@ -1,0 +1,1049 @@
+{
+  "model": "stable-diffusion-v1-5/stable-diffusion-v1-5",
+  "model_revision": "451f4fe16113bff5a5d2269ed5ad43b0592e9a14",
+  "model_license": "CreativeML OpenRAIL-M",
+  "variant": "fp16",
+  "prompt": "a coral reef, underwater photograph, soft light",
+  "seed": 42,
+  "requested_steps": 50,
+  "guidance_scale": 7.5,
+  "scheduler": "PNDMScheduler",
+  "scheduler_config": {
+    "num_train_timesteps": 1000,
+    "beta_start": 0.00085,
+    "beta_end": 0.012,
+    "beta_schedule": "scaled_linear",
+    "trained_betas": null,
+    "skip_prk_steps": true,
+    "set_alpha_to_one": false,
+    "prediction_type": "epsilon",
+    "timestep_spacing": "leading",
+    "steps_offset": 1,
+    "_use_default_values": [
+      "timestep_spacing",
+      "prediction_type"
+    ],
+    "_class_name": "PNDMScheduler",
+    "_diffusers_version": "0.6.0",
+    "clip_sample": false
+  },
+  "steps": [
+    {
+      "evaluation": 1,
+      "inference_step": 1,
+      "timestep": 981,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 2,
+      "inference_step": 1,
+      "timestep": 961,
+      "startup_correction": true
+    },
+    {
+      "evaluation": 3,
+      "inference_step": 2,
+      "timestep": 961,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 4,
+      "inference_step": 3,
+      "timestep": 941,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 5,
+      "inference_step": 4,
+      "timestep": 921,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 6,
+      "inference_step": 5,
+      "timestep": 901,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 7,
+      "inference_step": 6,
+      "timestep": 881,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 8,
+      "inference_step": 7,
+      "timestep": 861,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 9,
+      "inference_step": 8,
+      "timestep": 841,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 10,
+      "inference_step": 9,
+      "timestep": 821,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 11,
+      "inference_step": 10,
+      "timestep": 801,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 12,
+      "inference_step": 11,
+      "timestep": 781,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 13,
+      "inference_step": 12,
+      "timestep": 761,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 14,
+      "inference_step": 13,
+      "timestep": 741,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 15,
+      "inference_step": 14,
+      "timestep": 721,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 16,
+      "inference_step": 15,
+      "timestep": 701,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 17,
+      "inference_step": 16,
+      "timestep": 681,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 18,
+      "inference_step": 17,
+      "timestep": 661,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 19,
+      "inference_step": 18,
+      "timestep": 641,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 20,
+      "inference_step": 19,
+      "timestep": 621,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 21,
+      "inference_step": 20,
+      "timestep": 601,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 22,
+      "inference_step": 21,
+      "timestep": 581,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 23,
+      "inference_step": 22,
+      "timestep": 561,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 24,
+      "inference_step": 23,
+      "timestep": 541,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 25,
+      "inference_step": 24,
+      "timestep": 521,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 26,
+      "inference_step": 25,
+      "timestep": 501,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 27,
+      "inference_step": 26,
+      "timestep": 481,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 28,
+      "inference_step": 27,
+      "timestep": 461,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 29,
+      "inference_step": 28,
+      "timestep": 441,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 30,
+      "inference_step": 29,
+      "timestep": 421,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 31,
+      "inference_step": 30,
+      "timestep": 401,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 32,
+      "inference_step": 31,
+      "timestep": 381,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 33,
+      "inference_step": 32,
+      "timestep": 361,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 34,
+      "inference_step": 33,
+      "timestep": 341,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 35,
+      "inference_step": 34,
+      "timestep": 321,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 36,
+      "inference_step": 35,
+      "timestep": 301,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 37,
+      "inference_step": 36,
+      "timestep": 281,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 38,
+      "inference_step": 37,
+      "timestep": 261,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 39,
+      "inference_step": 38,
+      "timestep": 241,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 40,
+      "inference_step": 39,
+      "timestep": 221,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 41,
+      "inference_step": 40,
+      "timestep": 201,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 42,
+      "inference_step": 41,
+      "timestep": 181,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 43,
+      "inference_step": 42,
+      "timestep": 161,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 44,
+      "inference_step": 43,
+      "timestep": 141,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 45,
+      "inference_step": 44,
+      "timestep": 121,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 46,
+      "inference_step": 45,
+      "timestep": 101,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 47,
+      "inference_step": 46,
+      "timestep": 81,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 48,
+      "inference_step": 47,
+      "timestep": 61,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 49,
+      "inference_step": 48,
+      "timestep": 41,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 50,
+      "inference_step": 49,
+      "timestep": 21,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 51,
+      "inference_step": 50,
+      "timestep": 1,
+      "startup_correction": false
+    }
+  ],
+  "tokens": [
+    {
+      "index": 0,
+      "id": 49406,
+      "text": "<|startoftext|>",
+      "role": "special"
+    },
+    {
+      "index": 1,
+      "id": 320,
+      "text": "a",
+      "role": "prompt"
+    },
+    {
+      "index": 2,
+      "id": 12054,
+      "text": "coral",
+      "role": "prompt"
+    },
+    {
+      "index": 3,
+      "id": 15624,
+      "text": "reef",
+      "role": "prompt"
+    },
+    {
+      "index": 4,
+      "id": 267,
+      "text": ",",
+      "role": "prompt"
+    },
+    {
+      "index": 5,
+      "id": 14760,
+      "text": "underwater",
+      "role": "prompt"
+    },
+    {
+      "index": 6,
+      "id": 8853,
+      "text": "photograph",
+      "role": "prompt"
+    },
+    {
+      "index": 7,
+      "id": 267,
+      "text": ",",
+      "role": "prompt"
+    },
+    {
+      "index": 8,
+      "id": 3773,
+      "text": "soft",
+      "role": "prompt"
+    },
+    {
+      "index": 9,
+      "id": 1395,
+      "text": "light",
+      "role": "prompt"
+    },
+    {
+      "index": 10,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "special"
+    }
+  ],
+  "conditioning_tokens": [
+    {
+      "index": 0,
+      "id": 49406,
+      "text": "<|startoftext|>",
+      "role": "special"
+    },
+    {
+      "index": 1,
+      "id": 320,
+      "text": "a",
+      "role": "prompt"
+    },
+    {
+      "index": 2,
+      "id": 12054,
+      "text": "coral",
+      "role": "prompt"
+    },
+    {
+      "index": 3,
+      "id": 15624,
+      "text": "reef",
+      "role": "prompt"
+    },
+    {
+      "index": 4,
+      "id": 267,
+      "text": ",",
+      "role": "prompt"
+    },
+    {
+      "index": 5,
+      "id": 14760,
+      "text": "underwater",
+      "role": "prompt"
+    },
+    {
+      "index": 6,
+      "id": 8853,
+      "text": "photograph",
+      "role": "prompt"
+    },
+    {
+      "index": 7,
+      "id": 267,
+      "text": ",",
+      "role": "prompt"
+    },
+    {
+      "index": 8,
+      "id": 3773,
+      "text": "soft",
+      "role": "prompt"
+    },
+    {
+      "index": 9,
+      "id": 1395,
+      "text": "light",
+      "role": "prompt"
+    },
+    {
+      "index": 10,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "special"
+    },
+    {
+      "index": 11,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 12,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 13,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 14,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 15,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 16,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 17,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 18,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 19,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 20,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 21,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 22,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 23,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 24,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 25,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 26,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 27,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 28,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 29,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 30,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 31,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 32,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 33,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 34,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 35,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 36,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 37,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 38,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 39,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 40,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 41,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 42,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 43,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 44,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 45,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 46,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 47,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 48,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 49,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 50,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 51,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 52,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 53,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 54,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 55,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 56,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 57,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 58,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 59,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 60,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 61,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 62,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 63,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 64,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 65,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 66,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 67,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 68,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 69,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 70,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 71,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 72,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 73,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 74,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 75,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    },
+    {
+      "index": 76,
+      "id": 49407,
+      "text": "<|endoftext|>",
+      "role": "padding"
+    }
+  ],
+  "packages": {
+    "torch": "2.15.0",
+    "diffusers": "0.43.0",
+    "transformers": "5.24.1",
+    "caliper": "0.1.0",
+    "numpy": "2.5.5",
+    "Pillow": "13.0.0"
+  },
+  "device": "mps",
+  "unet_dtype": "float16",
+  "vae_dtype": "float32",
+  "activation_branch": "conditional",
+  "activation_reduction": "channel L2 norm in float32",
+  "channel_std": "population, correction=0",
+  "channel_max": "signed maximum",
+  "x0_estimate": "(x_t - sqrt(1-alpha_t) * guided_epsilon_t) / sqrt(alpha_t)",
+  "x0_source": "current guided prediction before the PNDM multistep update",
+  "x0_decode": "512 by 512 RGB, then Lanczos to 128 by 128",
+  "attention_method": "conditional post-softmax probabilities, mean across eight heads",
+  "attention_reference": "https://github.com/google/prompt-to-prompt",
+  "attention_tokens": "prompt and special positions in atlases; all 77 positions in capture.npz",
+  "attention_aggregate": "attention_mean in capture.npz averages all five modules and all 51 evaluations",
+  "elapsed_seconds": 80.02080008300254,
+  "evaluation_elapsed_seconds": [
+    62.91589758300688,
+    63.265969833009876,
+    63.592609375016764,
+    63.92768166703172,
+    64.27418087504338,
+    64.6171594580519,
+    64.94164395803818,
+    65.26581345801242,
+    65.58906737499638,
+    65.91659191704821,
+    66.25006154202856,
+    66.57822637504432,
+    66.90233958302997,
+    67.23076700000092,
+    67.55857675004518,
+    67.892987542029,
+    68.21870995801874,
+    68.54969183303183,
+    68.877166167018,
+    69.20114754204405,
+    69.5230350420461,
+    69.84992087504361,
+    70.1788217080175,
+    70.50970112503273,
+    70.83862404205138,
+    71.16914783301763,
+    71.5023217080161,
+    71.83305125002516,
+    72.16333458304871,
+    72.49387595802546,
+    72.8230714170495,
+    73.15031162503874,
+    73.4824122080463,
+    73.81242704205215,
+    74.1441900000209,
+    74.474411333038,
+    74.82949183305027,
+    75.16665033303434,
+    75.49290833302075,
+    75.81803295802092,
+    76.14729158300906,
+    76.47152029204881,
+    76.79906570800813,
+    77.12938962504268,
+    77.4583410420455,
+    77.78948754200246,
+    78.1193311670213,
+    78.44615233299555,
+    78.77726441703271,
+    79.10641950002173,
+    79.43363829201553
+  ],
+  "nsfw_content_detected": [
+    false
+  ],
+  "caliper": {
+    "bytes": 6616270,
+    "frames": 921,
+    "views": [
+      "latent",
+      "conv_in",
+      "down0",
+      "down0.downsample",
+      "down1",
+      "down1.downsample",
+      "down2",
+      "down2.downsample",
+      "down3",
+      "mid",
+      "up0",
+      "up0.upsample",
+      "up1",
+      "up1.upsample",
+      "up2",
+      "up2.upsample",
+      "up3",
+      "conv_out"
+    ],
+    "steps": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51
+    ],
+    "snapshots": 918,
+    "snapshots_per_view": {
+      "latent": 51,
+      "conv_in": 51,
+      "down0": 51,
+      "down0.downsample": 51,
+      "down1": 51,
+      "down1.downsample": 51,
+      "down2": 51,
+      "down2.downsample": 51,
+      "down3": 51,
+      "mid": 51,
+      "up0": 51,
+      "up0.upsample": 51,
+      "up1": 51,
+      "up1.upsample": 51,
+      "up2": 51,
+      "up2.upsample": 51,
+      "up3": 51,
+      "conv_out": 51
+    },
+    "format": "Caliper Wire Protocol 3.2 frames",
+    "sender": "Caliper Python"
+  }
+}
