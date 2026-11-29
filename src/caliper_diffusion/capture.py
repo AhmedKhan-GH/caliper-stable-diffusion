@@ -171,10 +171,33 @@ def run(root: Path) -> dict:
     return summary
 
 
+def export_only(root: Path, output: Path) -> dict:
+    """Rebuild the website bundle from capture.npz and run.json, without the GPU."""
+    import numpy as np
+    from .export import export_bundle
+    metadata = json.loads((root / "run.json").read_text())
+    valid = len(metadata["tokens"])
+    with np.load(root / "capture.npz", allow_pickle=False) as raw:
+        maps = {key[4:]: raw[key] for key in raw.files if key.startswith("map/")}
+        stats: dict[str, dict] = {}
+        for key in raw.files:
+            if key.startswith("stats/"):
+                name, statistic = key[6:].rsplit("/", 1)
+                stats.setdefault(name, {})[statistic] = raw[key]
+        attention = {key[10:]: raw[key][:, :valid] for key in raw.files if key.startswith("attention/")}
+        x0 = raw["x0"]
+    return export_bundle(maps, stats, x0, attention, metadata, output, output.parent / f"{output.name}-proof.png")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.parse_args()
+    parser.add_argument("--export-only", type=Path, metavar="DIR",
+                        help="rebuild the website bundle into the empty directory DIR from capture.npz")
+    args = parser.parse_args()
     try:
+        if args.export_only:
+            print(json.dumps(export_only(Path.cwd(), args.export_only.resolve())), flush=True)
+            return
         run(Path.cwd())
     except (RuntimeError, ValueError, FileExistsError) as exc:
         raise SystemExit(str(exc)) from exc

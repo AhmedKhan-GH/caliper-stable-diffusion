@@ -17,12 +17,23 @@ MAX_ATLAS_SIDE = 4096
 BUNDLE_LIMIT = 15_000_000
 
 
-def quantize(values: np.ndarray) -> tuple[np.ndarray, list[float]]:
-    """Use one range for the full sequence and round to the nearest integer."""
+SLAB_PERCENTILES = (1.0, 99.0)
+
+
+def quantize(values: np.ndarray, percentiles: tuple[float, float] | None = None) -> tuple[np.ndarray, list[float]]:
+    """Use one range for the full sequence and round to the nearest integer.
+
+    With percentiles, the range runs between those percentiles of the full sequence and values
+    outside it saturate. A few outlier cells then do not compress every other cell into the
+    bottom of the scale.
+    """
     values = np.asarray(values, dtype=np.float32)
     if not values.size or not np.isfinite(values).all():
         raise ValueError("Scalar data must contain finite values")
-    low, high = float(values.min()), float(values.max())
+    if percentiles is None:
+        low, high = float(values.min()), float(values.max())
+    else:
+        low, high = (float(v) for v in np.percentile(values, percentiles))
     if high == low:
         return np.zeros(values.shape, dtype=np.uint8), [low, high]
     normalized = (values.astype(np.float64) - low) * (255.0 / (high - low))
@@ -177,14 +188,15 @@ def export_bundle(
     count = len(x0)
     if "steps" in metadata and len(metadata["steps"]) != count:
         raise ValueError("Step metadata count does not match x0")
-    prepared: list[tuple[dict[str, Any], np.ndarray, list[float]]] = []
+    prepared: list[tuple[dict[str, Any], np.ndarray, list[float], list[float], list[float]]] = []
     statistics: dict[str, np.ndarray] = {}
     for slab in SLABS:
         values = np.asarray(_slab_value(maps, slab), dtype=np.float32)
         if values.shape != (count, slab["res"], slab["res"]):
             raise ValueError(f"Wrong activation shape for {slab['name']}: {values.shape}")
-        codes, limits = quantize(values)
-        prepared.append((slab, codes, limits))
+        codes, limits = quantize(values, SLAB_PERCENTILES)
+        clipped = [float((values < limits[0]).mean()), float((values > limits[1]).mean())]
+        prepared.append((slab, codes, limits, [float(values.min()), float(values.max())], clipped))
         stats = _slab_value(channel_stats, slab)
         for statistic in ("mean", "std", "max"):
             array = np.asarray(stats[statistic], dtype=np.float32)
@@ -202,7 +214,7 @@ def export_bundle(
         prepared_attention.append((module, codes, limits))
     output.mkdir(parents=True, exist_ok=True)
     slabs = []
-    for slab, codes, limits in prepared:
+    for slab, codes, limits, data_range, clipped in prepared:
         atlas = _save_atlas(codes, output / f"slab-{slab['id']}.png")
         slabs.append({
             **slab,
@@ -210,7 +222,11 @@ def export_bundle(
             "channels": slab["ch"],
             "has_cross_attention": bool(slab["attn"]),
             "value_range": limits,
-            "quantization": "round(255 * (value - min) / (max - min)); constant range maps to 0",
+            "value_range_percentiles": list(SLAB_PERCENTILES),
+            "data_range": data_range,
+            "clipped_fraction": clipped,
+            "quantization": "round(255 * (value - min) / (max - min)), clipped to 0..255, with value_range as "
+                            "min and max; constant range maps to 0",
             "atlas": atlas,
         })
     attention_exports = []

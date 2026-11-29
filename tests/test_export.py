@@ -39,6 +39,14 @@ def test_quantization_roundtrip_uses_full_sequence_range():
         quantize(np.array([np.nan]))
 
 
+def test_percentile_quantization_saturates_outliers():
+    values = np.concatenate([np.linspace(0, 1, 998), [50, -50]]).astype(np.float32)
+    pixels, (low, high) = quantize(values, (1, 99))
+    assert -50 < low < 0.05 and 0.95 < high < 50
+    assert pixels[-2] == 255 and pixels[-1] == 0
+    assert np.ptp(pixels[:998]) == 255
+
+
 def test_atlas_roundtrip_preserves_tile_order_and_orientation():
     frames = np.arange(6 * 2 * 3, dtype=np.uint8).reshape(6, 2, 3)
     atlas, layout = pack_atlas(frames)
@@ -90,7 +98,9 @@ def test_export_bundle_roundtrip_and_budget(tmp_path):
             pixels = np.asarray(image)
         low, high = slab["value_range"]
         restored = low + pixels[:slab["res"], :slab["res"]].astype(float) / 255 * (high - low)
-        assert np.max(np.abs(restored - maps[slab["name"]][0])) <= (high - low) / 510 + 1e-6
+        expected = np.clip(maps[slab["name"]][0], low, high)
+        assert np.max(np.abs(restored - expected)) <= (high - low) / 510 + 1e-6
+        assert slab["data_range"][0] <= low <= high <= slab["data_range"][1]
     with np.load(bundle / "channel-stats.npz", allow_pickle=False) as saved:
         assert len(saved.files) == 54
         np.testing.assert_array_equal(saved["down2/mean"], stats["down2"]["mean"])
