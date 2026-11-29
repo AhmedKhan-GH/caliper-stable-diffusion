@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diffusion Recording</title>
+<style>
+  :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #161a20; color: #e3e7ed; }
+  body { max-width: 1250px; margin: 32px auto; padding: 0 20px; }
+  h1 { font-size: 25px; margin-bottom: 8px; } h2 { font-size: 18px; }
+  p { max-width: 78ch; color: #b9c2ce; }
+  label { display: inline-flex; gap: 10px; align-items: center; margin: 0 24px 14px 0; }
+  input { width: 240px; } select { max-width: 340px; padding: 5px; }
+  #slabs { display: grid; grid-template-columns: repeat(auto-fill,minmax(158px,1fr)); gap: 14px; }
+  figure { margin: 0; padding: 12px; background: #20262f; border-radius: 6px; }
+  canvas { display: block; width: 100%; aspect-ratio: 1; image-rendering: pixelated; }
+  figcaption { margin-top: 8px; font-size: 13px; overflow-wrap: anywhere; }
+  small { display: block; color: #aeb9c7; }
+  #x0 { width: 256px; image-rendering: auto; } #attention { width: 256px; }
+  #status { color: #d5b680; } .views { display: flex; flex-wrap: wrap; gap: 24px; margin-bottom: 28px; }
+</style>
+<h1>Diffusion Recording</h1>
+<p id="prompt"></p>
+<p id="status">Load the recording bundle.</p>
+<label>Evaluation <input id="step" type="range" min="0" max="0" value="0"><output id="step-label">1</output></label>
+<label>Colormap <select id="colormap"><option value="viridis">Viridis</option><option value="gray">Grayscale</option></select></label>
+<div class="views">
+  <section><h2>Predicted Clean Image</h2><canvas id="x0" width="128" height="128"></canvas></section>
+  <section><h2>Cross-Attention</h2>
+    <label>Layer <select id="layer"></select></label><br>
+    <label>Token <select id="token"></select></label>
+    <canvas id="attention" width="16" height="16"></canvas>
+  </section>
+</div>
+<h2>Slab Activations</h2>
+<p>Each slab uses one scalar range across all steps. The page applies the selected colormap to grayscale texture values.</p>
+<div id="slabs"></div>
+<script type="module" src="viewer.js"></script>
+</html>

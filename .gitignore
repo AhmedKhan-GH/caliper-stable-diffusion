@@ -1,0 +1,16 @@
+.venv/
+.cache/
+scratch/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.egg-info/
+dist/
+build/
+models/
+*.safetensors
+*.ckpt
+*.bin
+BRIEF.md
+CODEX-SUMMARY.md
+logs/
