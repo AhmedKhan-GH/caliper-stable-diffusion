@@ -16,3 +16,5 @@ CODEX-SUMMARY.md
 logs/
 capture.npz
 attribution/raw.npz
+finetune/data/
+finetune/runs/

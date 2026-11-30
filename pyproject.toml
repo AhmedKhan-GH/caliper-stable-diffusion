@@ -18,6 +18,7 @@ dependencies = [
   "Pillow>=11",
   "matplotlib>=3.10",
   "websockets>=15",
+  "peft==0.18.0",
 ]
 
 [dependency-groups]
