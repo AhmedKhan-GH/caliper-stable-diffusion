@@ -255,10 +255,71 @@ def write_proof(out: Path, image, final_maps: np.ndarray, words: list[dict]):
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--export-web", type=Path, metavar="DIR",
+                        help="write the website bundle into the empty directory DIR from attribution/")
+    args = parser.parse_args()
     try:
+        if args.export_web:
+            print(json.dumps(export_web(Path.cwd(), args.export_web.resolve())), flush=True)
+            return
         print(json.dumps(run(Path.cwd())), flush=True)
     except (RuntimeError, ValueError, FileExistsError) as exc:
         raise SystemExit(str(exc)) from exc
+
+
+
+def export_web(root: Path, output: Path) -> dict:
+    """Write the compact website bundle for demo 3 into the empty directory `output`.
+
+    `maps.bin` holds uint8 codes in C order (evaluation, word, row, column), 51 x 7 x 64 x 64. Each map is the
+    cumulative DAAM map of that word up to that evaluation, min-max normalized as `expand_image` normalizes for
+    display. `bundle.json` keeps every map's raw minimum and maximum, so absolute values can be rebuilt.
+    """
+    import hashlib
+    from PIL import Image
+
+    metadata = json.loads((root / "attribution/run.json").read_text())
+    with np.load(root / "attribution/raw.npz", allow_pickle=False) as raw:
+        cumulative, x0 = raw["daam_cumulative"], raw["x0"]
+    words = metadata["words"]
+    maps = cumulative[:, [w["index"] for w in words]].astype(np.float32)
+    low, high = maps.min(axis=(2, 3)), maps.max(axis=(2, 3))
+    normalized = (maps - low[..., None, None]) / (high - low + 1e-8)[..., None, None]
+    codes = np.round(normalized * 255).astype(np.uint8)
+
+    output.mkdir(parents=True, exist_ok=False)
+    (output / "maps.bin").write_bytes(codes.tobytes(order="C"))
+    columns, size = 8, x0.shape[1]
+    rows = -(-len(x0) // columns)
+    atlas = np.zeros((rows * size, columns * size, 3), np.uint8)
+    for i, frame in enumerate(x0):
+        r, c = divmod(i, columns)
+        atlas[r * size:(r + 1) * size, c * size:(c + 1) * size] = frame
+    Image.fromarray(atlas).save(output / "frames.jpg", quality=88, optimize=True)
+    Image.open(root / "attribution/final.png").convert("RGB").save(output / "final.jpg", quality=90, optimize=True)
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    bundle = {
+        "prompt": metadata["prompt"], "model": metadata["model"], "seed": metadata["seed"],
+        "method": metadata["method"], "reference": metadata["reference"], "procedure": metadata["procedure"],
+        "cumulative": metadata["cumulative"],
+        "words": [{"text": w["text"], "token_index": w["index"]} for w in words],
+        "evaluations": metadata["evaluations"],
+        "maps": {"file": "maps.bin", "dtype": "uint8", "shape": list(codes.shape),
+                 "order": "evaluation, word, row, column (row 0 is the top of the image)",
+                 "normalization": "per map min-max to 0..255, as DAAM's expand_image normalizes for display",
+                 "raw_min": np.round(low, 9).tolist(), "raw_max": np.round(high, 9).tolist(),
+                 "sha256": digest(output / "maps.bin")},
+        "frames": {"file": "frames.jpg", "tile": size, "columns": columns, "rows": rows, "count": len(x0),
+                   "content": metadata["x0"], "sha256": digest(output / "frames.jpg")},
+        "final": {"file": "final.jpg", "size": 512, "sha256": digest(output / "final.jpg")},
+    }
+    (output / "bundle.json").write_text(json.dumps(bundle, indent=1) + "\n")
+    return {"bytes": sum(p.stat().st_size for p in output.iterdir()), "shape": list(codes.shape)}
 
 
 if __name__ == "__main__":
