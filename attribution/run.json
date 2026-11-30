@@ -1,0 +1,524 @@
+{
+  "model": "stable-diffusion-v1-5/stable-diffusion-v1-5",
+  "model_revision": "451f4fe16113bff5a5d2269ed5ad43b0592e9a14",
+  "prompt": "a coral reef, underwater photograph, soft light",
+  "seed": 42,
+  "generator": "torch.Generator(device='cpu')",
+  "requested_steps": 50,
+  "guidance_scale": 7.5,
+  "evaluations": [
+    {
+      "evaluation": 1,
+      "inference_step": 1,
+      "timestep": 981,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 2,
+      "inference_step": 1,
+      "timestep": 961,
+      "startup_correction": true
+    },
+    {
+      "evaluation": 3,
+      "inference_step": 2,
+      "timestep": 961,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 4,
+      "inference_step": 3,
+      "timestep": 941,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 5,
+      "inference_step": 4,
+      "timestep": 921,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 6,
+      "inference_step": 5,
+      "timestep": 901,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 7,
+      "inference_step": 6,
+      "timestep": 881,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 8,
+      "inference_step": 7,
+      "timestep": 861,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 9,
+      "inference_step": 8,
+      "timestep": 841,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 10,
+      "inference_step": 9,
+      "timestep": 821,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 11,
+      "inference_step": 10,
+      "timestep": 801,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 12,
+      "inference_step": 11,
+      "timestep": 781,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 13,
+      "inference_step": 12,
+      "timestep": 761,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 14,
+      "inference_step": 13,
+      "timestep": 741,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 15,
+      "inference_step": 14,
+      "timestep": 721,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 16,
+      "inference_step": 15,
+      "timestep": 701,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 17,
+      "inference_step": 16,
+      "timestep": 681,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 18,
+      "inference_step": 17,
+      "timestep": 661,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 19,
+      "inference_step": 18,
+      "timestep": 641,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 20,
+      "inference_step": 19,
+      "timestep": 621,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 21,
+      "inference_step": 20,
+      "timestep": 601,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 22,
+      "inference_step": 21,
+      "timestep": 581,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 23,
+      "inference_step": 22,
+      "timestep": 561,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 24,
+      "inference_step": 23,
+      "timestep": 541,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 25,
+      "inference_step": 24,
+      "timestep": 521,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 26,
+      "inference_step": 25,
+      "timestep": 501,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 27,
+      "inference_step": 26,
+      "timestep": 481,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 28,
+      "inference_step": 27,
+      "timestep": 461,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 29,
+      "inference_step": 28,
+      "timestep": 441,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 30,
+      "inference_step": 29,
+      "timestep": 421,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 31,
+      "inference_step": 30,
+      "timestep": 401,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 32,
+      "inference_step": 31,
+      "timestep": 381,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 33,
+      "inference_step": 32,
+      "timestep": 361,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 34,
+      "inference_step": 33,
+      "timestep": 341,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 35,
+      "inference_step": 34,
+      "timestep": 321,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 36,
+      "inference_step": 35,
+      "timestep": 301,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 37,
+      "inference_step": 36,
+      "timestep": 281,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 38,
+      "inference_step": 37,
+      "timestep": 261,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 39,
+      "inference_step": 38,
+      "timestep": 241,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 40,
+      "inference_step": 39,
+      "timestep": 221,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 41,
+      "inference_step": 40,
+      "timestep": 201,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 42,
+      "inference_step": 41,
+      "timestep": 181,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 43,
+      "inference_step": 42,
+      "timestep": 161,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 44,
+      "inference_step": 43,
+      "timestep": 141,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 45,
+      "inference_step": 44,
+      "timestep": 121,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 46,
+      "inference_step": 45,
+      "timestep": 101,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 47,
+      "inference_step": 46,
+      "timestep": 81,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 48,
+      "inference_step": 47,
+      "timestep": 61,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 49,
+      "inference_step": 48,
+      "timestep": 41,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 50,
+      "inference_step": 49,
+      "timestep": 21,
+      "startup_correction": false
+    },
+    {
+      "evaluation": 51,
+      "inference_step": 50,
+      "timestep": 1,
+      "startup_correction": false
+    }
+  ],
+  "tokens": [
+    "<|startoftext|>",
+    "a",
+    "coral",
+    "reef",
+    ",",
+    "underwater",
+    "photograph",
+    ",",
+    "soft",
+    "light",
+    "<|endoftext|>"
+  ],
+  "words": [
+    {
+      "index": 1,
+      "text": "a"
+    },
+    {
+      "index": 2,
+      "text": "coral"
+    },
+    {
+      "index": 3,
+      "text": "reef"
+    },
+    {
+      "index": 5,
+      "text": "underwater"
+    },
+    {
+      "index": 6,
+      "text": "photograph"
+    },
+    {
+      "index": 8,
+      "text": "soft"
+    },
+    {
+      "index": 9,
+      "text": "light"
+    }
+  ],
+  "layers": [
+    {
+      "name": "down_blocks.0.attentions.0.transformer_blocks.0.attn2",
+      "side": 64,
+      "factor": 1,
+      "used": true
+    },
+    {
+      "name": "down_blocks.0.attentions.1.transformer_blocks.0.attn2",
+      "side": 64,
+      "factor": 1,
+      "used": true
+    },
+    {
+      "name": "down_blocks.1.attentions.0.transformer_blocks.0.attn2",
+      "side": 32,
+      "factor": 2,
+      "used": true
+    },
+    {
+      "name": "down_blocks.1.attentions.1.transformer_blocks.0.attn2",
+      "side": 32,
+      "factor": 2,
+      "used": true
+    },
+    {
+      "name": "down_blocks.2.attentions.0.transformer_blocks.0.attn2",
+      "side": 16,
+      "factor": 4,
+      "used": true
+    },
+    {
+      "name": "down_blocks.2.attentions.1.transformer_blocks.0.attn2",
+      "side": 16,
+      "factor": 4,
+      "used": true
+    },
+    {
+      "name": "up_blocks.1.attentions.0.transformer_blocks.0.attn2",
+      "side": 16,
+      "factor": 4,
+      "used": true
+    },
+    {
+      "name": "up_blocks.1.attentions.1.transformer_blocks.0.attn2",
+      "side": 16,
+      "factor": 4,
+      "used": true
+    },
+    {
+      "name": "up_blocks.1.attentions.2.transformer_blocks.0.attn2",
+      "side": 16,
+      "factor": 4,
+      "used": true
+    },
+    {
+      "name": "up_blocks.2.attentions.0.transformer_blocks.0.attn2",
+      "side": 32,
+      "factor": 2,
+      "used": true
+    },
+    {
+      "name": "up_blocks.2.attentions.1.transformer_blocks.0.attn2",
+      "side": 32,
+      "factor": 2,
+      "used": true
+    },
+    {
+      "name": "up_blocks.2.attentions.2.transformer_blocks.0.attn2",
+      "side": 32,
+      "factor": 2,
+      "used": true
+    },
+    {
+      "name": "up_blocks.3.attentions.0.transformer_blocks.0.attn2",
+      "side": 64,
+      "factor": 1,
+      "used": true
+    },
+    {
+      "name": "up_blocks.3.attentions.1.transformer_blocks.0.attn2",
+      "side": 64,
+      "factor": 1,
+      "used": true
+    },
+    {
+      "name": "up_blocks.3.attentions.2.transformer_blocks.0.attn2",
+      "side": 64,
+      "factor": 1,
+      "used": true
+    },
+    {
+      "name": "mid_block.attentions.0.transformer_blocks.0.attn2",
+      "side": 8,
+      "factor": 8,
+      "used": false
+    }
+  ],
+  "method": "DAAM global heat map",
+  "reference": "https://github.com/castorini/daam",
+  "procedure": [
+    "conditional half of each attn2 post-softmax map, per head and token",
+    "sum over U-Net evaluations for each (layer, head)",
+    "bicubic upsample to 64 by 64, clamp at zero",
+    "skip factor 8 (the 8 by 8 mid block), as the reference hook does",
+    "mean over (layer, head)"
+  ],
+  "cumulative": "the same formula over evaluations 1 to e, for each evaluation e",
+  "attention_dtype_on_disk": "float16 in raw.npz; aggregation ran in float32 before saving",
+  "x0": "clean estimate before the PNDM update, VAE in float32, 512 then Lanczos to 256",
+  "elapsed_seconds": 26.696746499976143,
+  "evaluation_elapsed_seconds": [
+    3.787651958002243,
+    4.105068125005346,
+    4.416792750009336,
+    4.7300981669686735,
+    5.04027691698866,
+    5.350425417011138,
+    5.660930874990299,
+    5.971156875020824,
+    6.281336207990535,
+    6.592655166983604,
+    6.902344250003807,
+    7.213277624978218,
+    7.52471691701794,
+    7.835925499966834,
+    8.146712750021834,
+    8.457788333005738,
+    8.770140249980614,
+    9.080469458014704,
+    9.390615458018146,
+    9.700745832989924,
+    10.011130083003081,
+    10.321738541999366,
+    10.63646604202222,
+    10.954916374990717,
+    11.26991229201667,
+    11.585557083017193,
+    11.904627916985191,
+    12.219242541992571,
+    12.53055912500713,
+    12.841563542024232,
+    13.164818457968067,
+    13.476420749968383,
+    13.786897458019666,
+    14.097155749972444,
+    14.407045291969553,
+    14.717614666966256,
+    15.027715332980733,
+    15.338087207986973,
+    15.648159542004578,
+    15.958165624993853,
+    16.268424374982715,
+    16.579339042014908,
+    16.889239082986023,
+    17.198937457986176,
+    17.514889082987793,
+    17.828603582980577,
+    18.139122167020105,
+    18.450190000003204,
+    18.761162791983224,
+    19.07145741698332,
+    19.381463416968472
+  ]
+}

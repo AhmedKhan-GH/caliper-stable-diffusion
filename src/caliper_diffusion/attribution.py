@@ -1,0 +1,265 @@
+"""Word attribution for the reef generation, following DAAM (Tang et al., ACL 2023).
+
+The procedure copies the reference implementation, castorini/daam (`trace.py` and `heatmap.py`):
+
+1. Every cross-attention layer (`attn2`) gives its post-softmax probabilities. The conditional half of the
+   classifier-free guidance batch is kept, as one map per head and token.
+2. Each (layer, head) map is summed over every U-Net evaluation.
+3. Each sum is scaled up to the 64 by 64 latent with bicubic interpolation and clamped at zero, as in
+   `compute_global_heat_map`. Maps at factor 8, the 8 by 8 mid block, are skipped, as in the reference hook.
+4. The (layer, head) maps are averaged. Tokens from SOS to EOS are kept, and a word's map is the mean of its tokens.
+
+The cumulative maps apply the same formula to the evaluations up to each step. They are a display of DAAM's own
+aggregate as it accumulates, not a separate method.
+"""
+
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
+import json
+import math
+from pathlib import Path
+import time
+from types import MethodType
+
+import numpy as np
+
+LATENT_HW = 4096  # 64 by 64 for SD 1.5 at 512 pixels, as `latent_hw` in the reference.
+SKIPPED_FACTOR = 8  # The reference hook ignores maps whose spatial factor is 8.
+REFERENCE = "https://github.com/castorini/daam"
+
+
+def factor_of(side: int) -> int:
+    """The reference's spatial factor: sqrt(latent_hw // (height * width))."""
+    return int(math.sqrt(LATENT_HW // (side * side)))
+
+
+def daam_global(sums: dict[str, np.ndarray]) -> np.ndarray:
+    """DAAM's global heat map from per-layer sums of shape (heads, tokens, side, side).
+
+    Returns (tokens, 64, 64) in float32.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    side_out = int(math.sqrt(LATENT_HW))
+    merges = []
+    for value in sums.values():
+        if factor_of(value.shape[-1]) == SKIPPED_FACTOR:
+            continue
+        for head in value:
+            heat = torch.from_numpy(np.ascontiguousarray(head, dtype=np.float32)).unsqueeze(1)
+            # The clamping fixes bicubic undershoot, as in the reference.
+            merges.append(F.interpolate(heat, size=(side_out, side_out), mode="bicubic").clamp_(min=0))
+    if not merges:
+        raise ValueError("No cross-attention maps outside the skipped factor")
+    return torch.stack(merges, dim=0).mean(0)[:, 0].numpy()
+
+
+class AttributionHooks(AbstractContextManager):
+    """Observe the conditional per-head probabilities of all 16 cross-attention layers."""
+
+    def __init__(self, unet, tokens: int):
+        self.unet = unet
+        self.tokens = tokens
+        self.maps: dict[str, list[np.ndarray]] = {}
+        self.seen: set[str] = set()
+        self.original = []
+        self.handles = []
+
+    def _start(self, *_args, **_kwargs):
+        self.seen.clear()
+
+    def _end(self, *_args):
+        if self.seen != set(self.maps):
+            raise ValueError("One or more cross-attention hooks did not fire")
+
+    def __enter__(self):
+        from diffusers.models.attention_processor import AttnProcessor
+
+        for name, module in self.unet.named_modules():
+            if not name.endswith("attn2"):
+                continue
+            self.maps[name] = []
+            original = module.get_attention_scores
+            self.original.append((module, module.processor, original))
+
+            def scores(attn, query, key, attention_mask=None, *, path=name, delegate=original):
+                probabilities = delegate(query, key, attention_mask)
+                if path in self.seen:
+                    raise ValueError(f"Duplicate attention in one evaluation: {path}")
+                heads = attn.heads
+                batch, pixels, context = probabilities.shape
+                side = math.isqrt(pixels)
+                if batch != 2 * heads or context != 77 or side * side != pixels:
+                    raise ValueError(f"{path}: unexpected attention shape {tuple(probabilities.shape)}")
+                # head_to_batch_dim is batch-major, so the second block of heads is the conditional prompt.
+                conditional = probabilities.detach()[heads:, :, :self.tokens].float()
+                maps = conditional.permute(0, 2, 1).reshape(heads, self.tokens, side, side).cpu().numpy()
+                if not np.isfinite(maps).all():
+                    raise ValueError("Nonfinite cross-attention")
+                self.maps[path].append(maps)
+                self.seen.add(path)
+                return probabilities
+
+            # Diffusers' own explicit processor exposes the probabilities, which pass on unchanged.
+            module.set_processor(AttnProcessor())
+            module.get_attention_scores = MethodType(scores, module)
+        if len(self.maps) != 16:
+            self.__exit__(None, None, None)
+            raise ValueError("Expected 16 cross-attention layers in the SD 1.5 U-Net")
+        self.handles.append(self.unet.register_forward_pre_hook(self._start))
+        self.handles.append(self.unet.register_forward_hook(self._end))
+        return self
+
+    def arrays(self) -> dict[str, np.ndarray]:
+        """Per layer: (evaluations, heads, tokens, side, side) in float32."""
+        return {name: np.stack(values) for name, values in self.maps.items()}
+
+    def __exit__(self, *_exc):
+        for handle in self.handles:
+            handle.remove()
+        self.handles.clear()
+        for module, processor, scores in self.original:
+            module.set_processor(processor)
+            module.get_attention_scores = scores
+        self.original.clear()
+        return False
+
+
+def cumulative_daam(maps: dict[str, np.ndarray]) -> np.ndarray:
+    """DAAM over the evaluations up to each one: (evaluations, tokens, 64, 64)."""
+    sums = {name: np.cumsum(value, axis=0, dtype=np.float32) for name, value in maps.items()}
+    count = next(iter(sums.values())).shape[0]
+    return np.stack([daam_global({name: value[e] for name, value in sums.items()}) for e in range(count)])
+
+
+def run(root: Path) -> dict:
+    from .capture import MODEL, MODEL_REVISION, PROMPT, SEED, STEPS, configure_environment, step_records
+
+    configure_environment(root)
+    import torch
+    from diffusers import StableDiffusionPipeline
+    from PIL import Image
+    from .instrumentation import predict_x0
+
+    if not torch.backends.mps.is_available():
+        raise RuntimeError("MPS GPU is unavailable. No generation was attempted.")
+    out = root / "attribution"
+    if out.exists():
+        raise FileExistsError("attribution/ already exists. Preserve it before a new run.")
+    out.mkdir()
+
+    started = time.monotonic()
+    pipe = StableDiffusionPipeline.from_pretrained(
+        MODEL, revision=MODEL_REVISION, variant="fp16", torch_dtype=torch.float16, use_safetensors=True,
+        token=False, cache_dir=str(root / ".cache/huggingface/hub"),
+    ).to("mps")
+    if type(pipe.scheduler).__name__ != "PNDMScheduler" or pipe.scheduler.config.prediction_type != "epsilon":
+        raise ValueError("The shipped scheduler changed. Review the clean-image estimate before use.")
+    pipe.vae.to(dtype=torch.float32)
+    pipe.set_progress_bar_config(disable=True)
+    tokenized = pipe.tokenizer(PROMPT, padding="max_length", max_length=77, truncation=True, return_tensors="pt")
+    valid = int(tokenized.attention_mask.sum())
+    ids = tokenized.input_ids[0].tolist()[:valid]
+    tokens = [pipe.tokenizer.decode([token]) for token in ids]
+    if valid != len(pipe.tokenizer.tokenize(PROMPT)) + 2:
+        raise ValueError("Valid tokens must run from SOS to EOS, as the reference keeps them")
+
+    frames, timings = [], []
+    original_step = pipe.scheduler.step
+
+    def scheduler_step(model_output, timestep, sample, *args, **kwargs):
+        clean = predict_x0(sample, model_output, pipe.scheduler.alphas_cumprod[int(timestep)])
+        image = pipe.vae.decode(clean.float() / pipe.vae.config.scaling_factor, return_dict=False)[0]
+        image = (image / 2 + 0.5).clamp(0, 1)[0].permute(1, 2, 0).float().cpu().numpy()
+        full = Image.fromarray((image * 255).round().astype(np.uint8))
+        frames.append(np.asarray(full.resize((256, 256), Image.Resampling.LANCZOS)))
+        result = original_step(model_output, timestep, sample, *args, **kwargs)
+        timings.append(time.monotonic() - started)
+        print(f"Evaluation {len(frames)}: timestep {int(timestep)}, elapsed {timings[-1]:.1f}s", flush=True)
+        return result
+
+    pipe.scheduler.step = scheduler_step
+    try:
+        with torch.inference_mode(), AttributionHooks(pipe.unet, valid) as hooks:
+            # The same call as the main capture, so the reef matches demo 1.
+            result = pipe(PROMPT, height=512, width=512, num_inference_steps=STEPS,
+                          generator=torch.Generator(device="cpu").manual_seed(SEED), output_type="latent")
+            decoded = pipe.vae.decode(result.images.to(dtype=torch.float32) / pipe.vae.config.scaling_factor,
+                                      return_dict=False)[0]
+            checked, safety = pipe.run_safety_checker(decoded, torch.device("mps"), torch.float16)
+            final = pipe.image_processor.postprocess(
+                checked, output_type="pil",
+                do_denormalize=[True] if safety is None else [not value for value in safety],
+            )[0]
+        maps = hooks.arrays()
+    finally:
+        pipe.scheduler.step = original_step
+    records = step_records(pipe.scheduler.timesteps)
+    if len(frames) != 51 or len(records) != 51:
+        raise ValueError("Expected the shipped PNDM schedule with 51 evaluations")
+    final.save(out / "final.png")
+
+    cumulative = cumulative_daam(maps)
+    words = [{"index": i, "text": text} for i, text in enumerate(tokens)
+             if 0 < i < valid - 1 and any(c.isalnum() for c in text)]
+    layers = [{"name": name, "side": int(value.shape[-1]), "factor": factor_of(value.shape[-1]),
+               "used": factor_of(value.shape[-1]) != SKIPPED_FACTOR} for name, value in maps.items()]
+    np.savez_compressed(out / "raw.npz", x0=np.stack(frames), daam_cumulative=cumulative,
+                        **{f"attention/{name}": value.astype(np.float16) for name, value in maps.items()})
+    metadata = {
+        "model": MODEL, "model_revision": MODEL_REVISION, "prompt": PROMPT, "seed": SEED,
+        "generator": "torch.Generator(device='cpu')", "requested_steps": STEPS, "guidance_scale": 7.5,
+        "evaluations": records, "tokens": tokens, "words": words, "layers": layers,
+        "method": "DAAM global heat map", "reference": REFERENCE,
+        "procedure": ["conditional half of each attn2 post-softmax map, per head and token",
+                      "sum over U-Net evaluations for each (layer, head)",
+                      "bicubic upsample to 64 by 64, clamp at zero",
+                      "skip factor 8 (the 8 by 8 mid block), as the reference hook does",
+                      "mean over (layer, head)"],
+        "cumulative": "the same formula over evaluations 1 to e, for each evaluation e",
+        "attention_dtype_on_disk": "float16 in raw.npz; aggregation ran in float32 before saving",
+        "x0": "clean estimate before the PNDM update, VAE in float32, 512 then Lanczos to 256",
+        "elapsed_seconds": time.monotonic() - started, "evaluation_elapsed_seconds": timings,
+    }
+    (out / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    write_proof(out, final, cumulative[-1], words)
+    return {"evaluations": len(frames), "words": [w["text"] for w in words],
+            "elapsed_seconds": round(metadata["elapsed_seconds"], 1)}
+
+
+def write_proof(out: Path, image, final_maps: np.ndarray, words: list[dict]):
+    """One overlay per word, normalized and scaled to the image as `expand_image` in the reference."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import torch
+    import torch.nn.functional as F
+
+    fig, axes = plt.subplots(1, len(words) + 1, figsize=(2.4 * (len(words) + 1), 2.6))
+    axes[0].imshow(image)
+    axes[0].set_title("final", fontsize=9)
+    for ax, word in zip(axes[1:], words):
+        heat = torch.from_numpy(final_maps[word["index"]])[None, None]
+        heat = F.interpolate(heat, size=image.size[::-1], mode="bicubic")[0, 0]
+        heat = (heat - heat.min()) / (heat.max() - heat.min() + 1e-8)
+        ax.imshow(image)
+        ax.imshow(heat.numpy(), cmap="jet", alpha=0.5)
+        ax.set_title(word["text"], fontsize=9)
+    for ax in axes:
+        ax.axis("off")
+    fig.tight_layout()
+    fig.savefig(out / "proof.png", dpi=110)
+    plt.close(fig)
+
+
+def main():
+    try:
+        print(json.dumps(run(Path.cwd())), flush=True)
+    except (RuntimeError, ValueError, FileExistsError) as exc:
+        raise SystemExit(str(exc)) from exc
+
+
+if __name__ == "__main__":
+    main()
