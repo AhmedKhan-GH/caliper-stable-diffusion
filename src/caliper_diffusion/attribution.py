@@ -174,7 +174,7 @@ def run(root: Path) -> dict:
         image = pipe.vae.decode(clean.float() / pipe.vae.config.scaling_factor, return_dict=False)[0]
         image = (image / 2 + 0.5).clamp(0, 1)[0].permute(1, 2, 0).float().cpu().numpy()
         full = Image.fromarray((image * 255).round().astype(np.uint8))
-        frames.append(np.asarray(full.resize((256, 256), Image.Resampling.LANCZOS)))
+        frames.append(np.asarray(full))  # the full 512 px decode, so the website image stays sharp
         result = original_step(model_output, timestep, sample, *args, **kwargs)
         timings.append(time.monotonic() - started)
         print(f"Evaluation {len(frames)}: timestep {int(timestep)}, elapsed {timings[-1]:.1f}s", flush=True)
@@ -220,7 +220,7 @@ def run(root: Path) -> dict:
                       "mean over (layer, head)"],
         "cumulative": "the same formula over evaluations 1 to e, for each evaluation e",
         "attention_dtype_on_disk": "float16 in raw.npz; aggregation ran in float32 before saving",
-        "x0": "clean estimate before the PNDM update, VAE in float32, 512 then Lanczos to 256",
+        "x0": "clean estimate before the PNDM update, VAE in float32, 512 by 512",
         "elapsed_seconds": time.monotonic() - started, "evaluation_elapsed_seconds": timings,
     }
     (out / "run.json").write_text(json.dumps(metadata, indent=2) + "\n")
