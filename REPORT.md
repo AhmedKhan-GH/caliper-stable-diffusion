@@ -166,11 +166,7 @@ No GPU work or model download occurred during the audit. No commit was attempted
 Run from the project folder:
 
 ```sh
-mkdir -p scratch/tmp logs
-"$HOME/.worktrees/caliper/scratch/agy-tl/heavy.sh" \
-  "GPU diffusion capture" "$PWD/logs/capture.log" \
-  env TMPDIR="$PWD/scratch/tmp" \
-  .venv/bin/caliper-diffusion
+caliper-diffusion --output capture-out
 ```
 
 ## References

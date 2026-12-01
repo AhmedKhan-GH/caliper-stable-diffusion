@@ -7,10 +7,13 @@ name = "caliper-diffusion"
 version = "0.1.0"
 description = "Stable Diffusion activation capture for Caliper"
 readme = "README.md"
+license = "Apache-2.0"
 requires-python = ">=3.12,<3.13"
+# Caliper is not published on PyPI (PyPI has an unrelated caliper 0.0.23 package).
+# Demo Manager installs caliper[torch] from the bundled Caliper wheel before installing this package.
 dependencies = [
   "caliper>=0.1.0",
-  "torch==2.15.0",
+  "torch>=2.15.0",
   "diffusers==0.43.0",
   "transformers==5.24.1",
   "accelerate>=1.0",
@@ -21,6 +24,9 @@ dependencies = [
   "peft==0.18.0",
 ]
 
+[project.optional-dependencies]
+test = ["pytest>=9"]
+
 [dependency-groups]
 dev = ["pytest>=9"]
 
@@ -30,14 +36,6 @@ caliper-diffusion = "caliper_diffusion.capture:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/caliper_diffusion"]
 
-[tool.uv]
-cache-dir = ".cache/uv"
-
-[tool.uv.sources]
-caliper = { path = "../../.worktrees/caliper/main" }
-
-[tool.uv.config-settings-package]
-caliper = { "wheel.cmake" = "false", "wheel.py-api" = "py3" }
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]

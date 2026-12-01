@@ -2,11 +2,7 @@
 
 from pathlib import Path
 
-RUN_COMMAND = '''mkdir -p scratch/tmp logs
-"$HOME/.worktrees/caliper/scratch/agy-tl/heavy.sh" \\
-  "GPU diffusion capture" "$PWD/logs/capture.log" \\
-  env TMPDIR="$PWD/scratch/tmp" \\
-  .venv/bin/caliper-diffusion'''
+RUN_COMMAND = "caliper-diffusion --output capture-out"
 
 
 def write_report(root: Path, metadata: dict, bundle: dict):
