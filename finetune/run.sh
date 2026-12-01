@@ -6,10 +6,19 @@
 set -e
 OUT=${1:A}; STEPS=$2; FORK=$3; FLR=$4; EVERY=${5:-50}
 ROOT=${0:A:h:h}
+if [[ -n "${PYTHON:-}" ]]; then
+  PY="$PYTHON"
+elif [[ -x "$ROOT/../venv/bin/python" ]]; then
+  PY="$ROOT/../venv/bin/python"
+elif [[ -x "$ROOT/.venv/bin/python" ]]; then
+  PY="$ROOT/.venv/bin/python"
+else
+  PY="python3"
+fi
 mkdir -p "$OUT/parent" "$OUT/fork"
 cd "$ROOT"
 CALIPER_RUN_ID=parent CALIPER_RUN_DIR="$OUT/parent" FORK_AT=$FORK \
-  .venv/bin/python -m caliper_diffusion.finetune --steps "$STEPS" --sample-every "$EVERY"
+  "$PY" -m caliper_diffusion.finetune --steps "$STEPS" --sample-every "$EVERY"
 CALIPER_RUN_ID=fork CALIPER_RUN_PARENT=parent CALIPER_RUN_DIR="$OUT/fork" \
   CALIPER_RUN_RESUME="$OUT/parent/checkpoint-$FORK.pt" CALIPER_RUN_PARAMS="{\"lr\": $FLR}" \
-  .venv/bin/python -m caliper_diffusion.finetune --steps "$STEPS" --sample-every "$EVERY"
+  "$PY" -m caliper_diffusion.finetune --steps "$STEPS" --sample-every "$EVERY"

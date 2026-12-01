@@ -7,10 +7,14 @@ import importlib.metadata
 import json
 import os
 from pathlib import Path
+import sys
 import time
 
 MODEL = "stable-diffusion-v1-5/stable-diffusion-v1-5"
 MODEL_REVISION = "451f4fe16113bff5a5d2269ed5ad43b0592e9a14"
+MODEL_LICENSE = "CreativeML OpenRAIL-M"
+MODEL_LICENSE_URL = "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/blob/main/LICENSE"
+PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 PROMPT = "a coral reef, underwater photograph, soft light"
 SEED = 42
 STEPS = 50
@@ -18,13 +22,19 @@ STEPS = 50
 
 def configure_environment(root: Path):
     """Keep task caches local and prevent implicit Hub credentials and telemetry."""
+    if os.environ.get("HF_HOME"):
+        hf_home = Path(os.environ["HF_HOME"])
+    elif (PACKAGE_ROOT.parent / "demo.json").is_file():
+        hf_home = PACKAGE_ROOT.parent / "models" / "hf"
+    else:
+        hf_home = root / ".cache/huggingface"
     settings = {
-        "HF_HOME": root / ".cache/huggingface",
-        "HF_HUB_CACHE": root / ".cache/huggingface/hub",
-        "HF_XET_CACHE": root / ".cache/huggingface/xet",
-        "MPLCONFIGDIR": root / "scratch/matplotlib",
-        "TMPDIR": root / "scratch/tmp",
-        "CALIPER_DATA_DIR": root / "scratch/caliper",
+        "HF_HOME": hf_home,
+        "HF_HUB_CACHE": Path(os.environ.get("HF_HUB_CACHE") or (hf_home / "hub")),
+        "HF_XET_CACHE": Path(os.environ.get("HF_XET_CACHE") or (hf_home / "xet")),
+        "MPLCONFIGDIR": Path(os.environ.get("MPLCONFIGDIR") or (root / "scratch/matplotlib")),
+        "TMPDIR": Path(os.environ.get("TMPDIR") or (root / "scratch/tmp")),
+        "CALIPER_DATA_DIR": Path(os.environ.get("CALIPER_DATA_DIR") or (root / "scratch/caliper")),
     }
     for key, path in settings.items():
         path.mkdir(parents=True, exist_ok=True)
@@ -33,6 +43,55 @@ def configure_environment(root: Path):
                       DO_NOT_TRACK="1", CALIPER_NETIO="0", CALIPER_TEST_NO_WINDOW="1")
     os.environ.pop("HF_TOKEN", None)
     os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
+
+
+def is_model_cached(hub_cache: Path | None = None) -> bool:
+    """Return whether the pinned model revision is already present in the Hub cache."""
+    hub = hub_cache if hub_cache is not None else Path(os.environ["HF_HUB_CACHE"])
+    return (hub / f"models--{MODEL.replace('/', '--')}" / "snapshots" / MODEL_REVISION / "model_index.json").exists()
+
+
+def ensure_model_license(*, accept_license: bool = False, hub_cache: Path | None = None) -> None:
+    """Verify CreativeML OpenRAIL-M acceptance before the first-run model download."""
+    if is_model_cached(hub_cache):
+        return
+    if accept_license or os.environ.get("CALIPER_ACCEPT_MODEL_LICENSE") == "1":
+        print(f"Downloading {MODEL} (fp16, ~2.7 GB) under {MODEL_LICENSE}...", file=sys.stderr, flush=True)
+        return
+    if sys.stdin is not None and sys.stdin.isatty():
+        sys.stderr.write(f"Accept {MODEL_LICENSE} ({MODEL_LICENSE_URL}) to download {MODEL} (~2.7 GB)? [y/N]: ")
+        sys.stderr.flush()
+        line = sys.stdin.readline()
+        if line.strip().lower() in ("y", "yes"):
+            return
+        raise RuntimeError(f"{MODEL_LICENSE} license was not accepted. No model download was attempted.")
+    raise RuntimeError(
+        f"{MODEL} requires {MODEL_LICENSE} acceptance before first-run download (~2.7 GB). "
+        "Run interactively or pass --accept-license."
+    )
+
+
+def mark_demo_models_downloaded() -> None:
+    """Record first-run model download completion in a Demo Manager receipt, if present."""
+    receipt_path = PACKAGE_ROOT.parent / "demo.json"
+    if not receipt_path.is_file() or not is_model_cached():
+        return
+    try:
+        data = json.loads(receipt_path.read_text())
+        if not isinstance(data, dict):
+            return
+        data["models_downloaded"] = True
+        licenses = data.get("accepted_licenses")
+        if not isinstance(licenses, list):
+            licenses = []
+            data["accepted_licenses"] = licenses
+        if MODEL_LICENSE not in licenses:
+            licenses.append(MODEL_LICENSE)
+        tmp_path = receipt_path.with_name("demo.json.tmp")
+        tmp_path.write_text(json.dumps(data, indent=2) + "\n")
+        os.replace(tmp_path, receipt_path)
+    except (OSError, ValueError):
+        pass
 
 
 def step_records(timesteps):
@@ -48,7 +107,7 @@ def step_records(timesteps):
     return records
 
 
-def run(root: Path) -> dict:
+def run(root: Path, *, accept_license: bool = False) -> dict:
     configure_environment(root)
     import numpy as np
     import torch
@@ -64,13 +123,15 @@ def run(root: Path) -> dict:
     outputs = (root / "export", root / "proof.png", root / "recording.calrec",
                root / "capture.npz", root / "run.json", root / "final.png")
     if any(path.exists() for path in outputs):
-        raise FileExistsError("Capture outputs already exist. Preserve them before a new run.")
+        raise FileExistsError("Capture outputs already exist. Choose a new folder with --output DIR or preserve existing files.")
 
+    ensure_model_license(accept_license=accept_license)
     started = time.monotonic()
     pipe = StableDiffusionPipeline.from_pretrained(
         MODEL, revision=MODEL_REVISION, variant="fp16", torch_dtype=torch.float16, use_safetensors=True,
         token=False, cache_dir=os.environ["HF_HUB_CACHE"],
     ).to("mps")
+    mark_demo_models_downloaded()
     if type(pipe.scheduler).__name__ != "PNDMScheduler" or pipe.scheduler.config.prediction_type != "epsilon":
         raise ValueError("The shipped scheduler changed. Review its clean-image estimate before use.")
     # Keep the fp16 checkpoint, but decode the VAE in float32 for stable previews.
@@ -136,7 +197,7 @@ def run(root: Path) -> dict:
                 ("torch", "diffusers", "transformers", "caliper", "numpy", "Pillow")}
     metadata = {
         "model": MODEL, "model_revision": MODEL_REVISION,
-        "model_license": "CreativeML OpenRAIL-M", "variant": "fp16", "prompt": PROMPT,
+        "model_license": MODEL_LICENSE, "variant": "fp16", "prompt": PROMPT,
         "seed": SEED, "requested_steps": STEPS, "guidance_scale": 7.5,
         "scheduler": type(pipe.scheduler).__name__, "scheduler_config": dict(pipe.scheduler.config),
         "steps": records, "tokens": tokens[:valid], "conditioning_tokens": tokens, "packages": packages,
@@ -189,16 +250,22 @@ def export_only(root: Path, output: Path) -> dict:
     return export_bundle(maps, stats, x0, attention, metadata, output, output.parent / f"{output.name}-proof.png")
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-o", "--output", type=Path, default=None, metavar="DIR",
+                        help="write capture outputs into DIR (defaults to the current folder)")
+    parser.add_argument("--accept-license", action="store_true",
+                        help="accept the CreativeML OpenRAIL-M license for the first-run model download")
     parser.add_argument("--export-only", type=Path, metavar="DIR",
                         help="rebuild the website bundle into the empty directory DIR from capture.npz")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         if args.export_only:
             print(json.dumps(export_only(Path.cwd(), args.export_only.resolve())), flush=True)
             return
-        run(Path.cwd())
+        target = args.output.resolve() if args.output is not None else Path.cwd()
+        target.mkdir(parents=True, exist_ok=True)
+        run(target, accept_license=args.accept_license)
     except (RuntimeError, ValueError, FileExistsError) as exc:
         raise SystemExit(str(exc)) from exc
 

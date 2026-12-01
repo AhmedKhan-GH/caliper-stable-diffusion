@@ -34,7 +34,16 @@ import time
 import numpy as np
 from PIL import Image
 
-from .capture import MODEL, MODEL_REVISION, PROMPT, SEED, STEPS, configure_environment
+from .capture import (
+    MODEL,
+    MODEL_REVISION,
+    PROMPT,
+    SEED,
+    STEPS,
+    configure_environment,
+    ensure_model_license,
+    mark_demo_models_downloaded,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CAPTION = "a coral reef, underwater photograph"
@@ -112,6 +121,8 @@ def main(argv=None) -> None:
     parser.add_argument("--data", type=Path, default=ROOT / "finetune/data/noaa")
     parser.add_argument("--steps", type=int, required=True, help="Last 1-based step of the run.")
     parser.add_argument("--sample-every", type=int, default=50)
+    parser.add_argument("--accept-license", action="store_true",
+                        help="accept the CreativeML OpenRAIL-M license for the first-run model download")
     args = parser.parse_args(argv)
 
     configure_environment(ROOT)
@@ -128,11 +139,16 @@ def main(argv=None) -> None:
     from caliper import _managed
 
     device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    ensure_model_license(accept_license=args.accept_license)
     pipe = StableDiffusionPipeline.from_pretrained(
         MODEL, revision=MODEL_REVISION, variant="fp16", torch_dtype=torch.float32, use_safetensors=True,
-        safety_checker=None, requires_safety_checker=False)
+        safety_checker=None, requires_safety_checker=False,
+        token=False, cache_dir=os.environ["HF_HUB_CACHE"])
     pipe.set_progress_bar_config(disable=True)
-    noise_scheduler = DDPMScheduler.from_pretrained(MODEL, revision=MODEL_REVISION, subfolder="scheduler")
+    noise_scheduler = DDPMScheduler.from_pretrained(
+        MODEL, revision=MODEL_REVISION, subfolder="scheduler",
+        token=False, cache_dir=os.environ["HF_HUB_CACHE"])
+    mark_demo_models_downloaded()
     unet, vae, text_encoder, tokenizer = pipe.unet, pipe.vae, pipe.text_encoder, pipe.tokenizer
     for m in (unet, vae, text_encoder):
         m.requires_grad_(False)

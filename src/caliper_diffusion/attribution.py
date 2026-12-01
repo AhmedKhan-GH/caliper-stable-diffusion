@@ -18,6 +18,7 @@ from __future__ import annotations
 from contextlib import AbstractContextManager
 import json
 import math
+import os
 from pathlib import Path
 import time
 from types import MethodType
@@ -134,8 +135,18 @@ def cumulative_daam(maps: dict[str, np.ndarray]) -> np.ndarray:
     return np.stack([daam_global({name: value[e] for name, value in sums.items()}) for e in range(count)])
 
 
-def run(root: Path) -> dict:
-    from .capture import MODEL, MODEL_REVISION, PROMPT, SEED, STEPS, configure_environment, step_records
+def run(root: Path, *, output: Path | None = None, accept_license: bool = False) -> dict:
+    from .capture import (
+        MODEL,
+        MODEL_REVISION,
+        PROMPT,
+        SEED,
+        STEPS,
+        configure_environment,
+        ensure_model_license,
+        mark_demo_models_downloaded,
+        step_records,
+    )
 
     configure_environment(root)
     import torch
@@ -145,16 +156,18 @@ def run(root: Path) -> dict:
 
     if not torch.backends.mps.is_available():
         raise RuntimeError("MPS GPU is unavailable. No generation was attempted.")
-    out = root / "attribution"
+    out = output.resolve() if output is not None else (root / "attribution")
     if out.exists():
-        raise FileExistsError("attribution/ already exists. Preserve it before a new run.")
-    out.mkdir()
+        raise FileExistsError(f"{out} already exists. Preserve it or pass --output DIR with a new path.")
+    ensure_model_license(accept_license=accept_license)
+    out.mkdir(parents=True)
 
     started = time.monotonic()
     pipe = StableDiffusionPipeline.from_pretrained(
         MODEL, revision=MODEL_REVISION, variant="fp16", torch_dtype=torch.float16, use_safetensors=True,
-        token=False, cache_dir=str(root / ".cache/huggingface/hub"),
+        token=False, cache_dir=os.environ["HF_HUB_CACHE"],
     ).to("mps")
+    mark_demo_models_downloaded()
     if type(pipe.scheduler).__name__ != "PNDMScheduler" or pipe.scheduler.config.prediction_type != "epsilon":
         raise ValueError("The shipped scheduler changed. Review the clean-image estimate before use.")
     pipe.vae.to(dtype=torch.float32)
@@ -254,17 +267,21 @@ def write_proof(out: Path, image, final_maps: np.ndarray, words: list[dict]):
     plt.close(fig)
 
 
-def main():
+def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("-o", "--output", type=Path, default=None, metavar="DIR",
+                        help="write attribution outputs into new folder DIR (defaults to ./attribution)")
+    parser.add_argument("--accept-license", action="store_true",
+                        help="accept the CreativeML OpenRAIL-M license for the first-run model download")
     parser.add_argument("--export-web", type=Path, metavar="DIR",
                         help="write the website bundle into the empty directory DIR from attribution/")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         if args.export_web:
             print(json.dumps(export_web(Path.cwd(), args.export_web.resolve())), flush=True)
             return
-        print(json.dumps(run(Path.cwd())), flush=True)
+        print(json.dumps(run(Path.cwd(), output=args.output, accept_license=args.accept_license)), flush=True)
     except (RuntimeError, ValueError, FileExistsError) as exc:
         raise SystemExit(str(exc)) from exc
 
