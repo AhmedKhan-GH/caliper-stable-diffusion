@@ -19,6 +19,9 @@ from .hosted_finetune import (
     ApiClient,
     CommandClient,
     CommandError,
+    DEFAULT_FORK_ID,
+    DEFAULT_PARENT_ID,
+    HostedFinetuneController,
     HostedFinetuneError,
     McpClient,
     stop_process,
@@ -33,6 +36,9 @@ UNET_INSTRUMENT_DIR = INSTRUMENTS_DIR / "unet"
 UNET_BLUEPRINT_PATH = UNET_INSTRUMENT_DIR / "unet.blueprint.toml"
 WORD_ATTRIBUTION_INSTRUMENT_DIR = INSTRUMENTS_DIR / "word_attribution"
 WORD_ATTRIBUTION_BLUEPRINT_PATH = WORD_ATTRIBUTION_INSTRUMENT_DIR / "word_attribution.blueprint.toml"
+FINETUNE_INSTRUMENT_DIR = INSTRUMENTS_DIR / "finetune"
+FINETUNE_BLUEPRINT_PATH = FINETUNE_INSTRUMENT_DIR / "finetune.blueprint.toml"
+REPLAY_FINETUNE_SCRIPT_PATH = Path(__file__).resolve().parent / "replay_finetune.py"
 
 INSTRUMENT_VIEWS: dict[str, dict[str, Any]] = {
     "unet": {
@@ -44,6 +50,11 @@ INSTRUMENT_VIEWS: dict[str, dict[str, Any]] = {
         "blueprint_path": WORD_ATTRIBUTION_BLUEPRINT_PATH,
         "title": "Word Attribution",
         "program_id": "word_attribution_layers",
+    },
+    "finetune": {
+        "blueprint_path": FINETUNE_BLUEPRINT_PATH,
+        "title": "Fine-Tune",
+        "program_id": "finetune_stage",
     },
 }
 
@@ -195,6 +206,21 @@ def register_workspace_pieces(
     return hashes
 
 
+def render_finetune_blueprint(
+    blueprint_text: str,
+    *,
+    parent_id: str = DEFAULT_PARENT_ID,
+    fork_id: str = DEFAULT_FORK_ID,
+) -> str:
+    """Substitute parent and fork managed run IDs into ``finetune.blueprint.toml`` text."""
+    text = blueprint_text
+    if parent_id != DEFAULT_PARENT_ID:
+        text = text.replace(f"run:{DEFAULT_PARENT_ID}/", f"run:{parent_id}/")
+    if fork_id != DEFAULT_FORK_ID:
+        text = text.replace(f"run:{DEFAULT_FORK_ID}/", f"run:{fork_id}/")
+    return text
+
+
 def load_instrument(
     client: CommandClient,
     *,
@@ -202,6 +228,8 @@ def load_instrument(
     blueprint_path: str | Path | None = None,
     piece_hashes: Mapping[str, str] | None = None,
     staged: bool = False,
+    parent_id: str = DEFAULT_PARENT_ID,
+    fork_id: str = DEFAULT_FORK_ID,
 ) -> dict[str, Any]:
     """Load a diffusion instrument blueprint into Caliper App via ``blueprint.new`` + ``blueprint.set_text``."""
     spec = INSTRUMENT_VIEWS.get(view)
@@ -211,10 +239,136 @@ def load_instrument(
     target_path = Path(blueprint_path) if blueprint_path is not None else Path(spec["blueprint_path"])
     raw_text = target_path.read_text(encoding="utf-8")
     text = render_blueprint_with_hashes(raw_text, piece_hashes) if piece_hashes else raw_text
+    if view == "finetune":
+        text = render_finetune_blueprint(text, parent_id=parent_id, fork_id=fork_id)
     state = client.call("blueprint.get")
     if not state.get("open"):
         client.call("blueprint.new", title=str(spec["title"]))
     return client.call("blueprint.set_text", text=text, staged=bool(staged))
+
+
+def _nearest_step_index(steps: Sequence[int], target: int) -> int:
+    best_idx = 0
+    best_dist = float("inf")
+    for idx, step in enumerate(steps):
+        dist = abs(int(step) - int(target))
+        if dist < best_dist or (dist == best_dist and int(step) <= int(target)):
+            best_dist = dist
+            best_idx = idx
+    return best_idx
+
+
+def set_finetune_step(
+    client: CommandClient,
+    step: int | None,
+    *,
+    parent_steps: Sequence[int] | None = None,
+    fork_steps: Sequence[int] | None = None,
+) -> None:
+    """Scrub the Fine-Tune view to ``step`` (or latest when ``None`` or ``< 0``)."""
+    if step is None or int(step) < 0:
+        client.call("state.set", id="selected_step", value=-1)
+        client.call("state.set", id="parent_sample_idx", value=-1)
+        client.call("state.set", id="fork_sample_idx", value=-1)
+        return
+
+    target = int(step)
+    client.call("state.set", id="selected_step", value=target)
+    if parent_steps:
+        client.call("state.set", id="parent_sample_idx", value=_nearest_step_index(parent_steps, target))
+    if fork_steps:
+        fork_start = int(fork_steps[0])
+        if target >= fork_start:
+            client.call("state.set", id="fork_sample_idx", value=_nearest_step_index(fork_steps, target))
+        else:
+            client.call("state.set", id="fork_sample_idx", value=0)
+
+
+def start_finetune_replay_runs(
+    client: CommandClient,
+    workspace_dir: str | Path,
+    *,
+    parent_source: str | Path | None = None,
+    fork_source: str | Path | None = None,
+    parent_id: str = DEFAULT_PARENT_ID,
+    fork_id: str | None = DEFAULT_FORK_ID,
+    synthetic: bool = False,
+    fork_step: int = 800,
+    steps: int = 1000,
+    sample_every: int = 50,
+    sample_delay: float = 0.035,
+    step_delay: float = 0.0,
+    wait: bool = True,
+    timeout: float = 120.0,
+) -> dict[str, Any]:
+    """Replay recorded or synthetic parent/fork fine-tune runs via ``run.start`` in Caliper App."""
+    ws = Path(workspace_dir).resolve()
+    try:
+        rel_script = REPLAY_FINETUNE_SCRIPT_PATH.resolve().relative_to(ws).as_posix()
+    except ValueError:
+        dst = ws / "scripts" / "replay_finetune.py"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPLAY_FINETUNE_SCRIPT_PATH, dst)
+        rel_script = "scripts/replay_finetune.py"
+
+    ctl = HostedFinetuneController(client)
+    started_ids: list[str] = []
+
+    parent_args: list[str] = [
+        "--steps",
+        str(int(steps)),
+        "--sample-delay",
+        f"{float(sample_delay):.4f}",
+        "--step-delay",
+        f"{float(step_delay):.4f}",
+    ]
+    if synthetic:
+        parent_args.extend(["--synthetic", "--start-step", "1", "--sample-every", str(int(sample_every)), "--lr", "1e-4"])
+    else:
+        if parent_source is None:
+            raise UnetAppError("parent_source is required when synthetic=False")
+        parent_args.extend(["--source-dir", str(Path(parent_source).resolve())])
+
+    ctl.start_finetune(script=rel_script, run_id=parent_id, extra_args=parent_args)
+    started_ids.append(parent_id)
+
+    if fork_id is not None and (synthetic or fork_source is not None):
+        fork_args: list[str] = [
+            "--steps",
+            str(int(steps)),
+            "--sample-delay",
+            f"{float(sample_delay):.4f}",
+            "--step-delay",
+            f"{float(step_delay):.4f}",
+        ]
+        if synthetic:
+            fork_args.extend(
+                [
+                    "--synthetic",
+                    "--is-fork",
+                    "--start-step",
+                    str(int(fork_step) + 1),
+                    "--sample-every",
+                    str(int(sample_every)),
+                    "--lr",
+                    "1e-3",
+                ]
+            )
+        else:
+            assert fork_source is not None
+            fork_args.extend(["--source-dir", str(Path(fork_source).resolve())])
+        ctl.start_finetune(script=rel_script, run_id=fork_id, extra_args=fork_args)
+        started_ids.append(fork_id)
+
+    runs = ctl.wait_for_completion(started_ids, timeout=timeout, poll_s=0.2) if wait else ctl.list_runs()
+    result: dict[str, Any] = {"run_ids": started_ids, "runs": runs}
+    if wait:
+        p_steps = ctl.catalog_sample(f"run:{parent_id}/sample_128/steps").get("slice", {}).get("values") or []
+        result["parent_sample_steps"] = [int(round(float(v))) for v in p_steps]
+        if fork_id in started_ids:
+            f_steps = ctl.catalog_sample(f"run:{fork_id}/sample_128/steps").get("slice", {}).get("values") or []
+            result["fork_sample_steps"] = [int(round(float(v))) for v in f_steps]
+    return result
 
 
 def open_unet_blueprint(
@@ -468,6 +622,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=None,
         help="Optional continuous word focus -1.0..6.0 for word_attribution view",
     )
+    parser.add_argument("--parent-id", type=str, default=DEFAULT_PARENT_ID, help="Parent run ID for finetune view")
+    parser.add_argument("--fork-id", type=str, default=DEFAULT_FORK_ID, help="Fork run ID for finetune view")
+    parser.add_argument("--step", type=int, default=None, help="Optional selected_step for finetune view")
     parser.add_argument("--out", type=Path, default=None, help="Optional PNG path to capture after loading")
     args = parser.parse_args(argv)
 
@@ -498,11 +655,19 @@ def main(argv: Sequence[str] | None = None) -> None:
                     bp_text = bp_path.read_text(encoding="utf-8")
                     bp_path.write_text(render_blueprint_with_hashes(bp_text, hashes), encoding="utf-8")
 
-        load_instrument(session.client, view=args.view, piece_hashes=hashes)
+        load_instrument(
+            session.client,
+            view=args.view,
+            piece_hashes=hashes,
+            parent_id=args.parent_id,
+            fork_id=args.fork_id,
+        )
         if args.pin_slab is not None:
             session.client.call("state.set", id="selected_slab", value=int(args.pin_slab))
         if args.focus_word is not None:
             session.client.call("state.set", id="focus_word", value=float(args.focus_word))
+        if args.step is not None:
+            session.client.call("state.set", id="selected_step", value=int(args.step))
 
         summary: dict[str, Any] = {"hashes": hashes}
         if args.check:
