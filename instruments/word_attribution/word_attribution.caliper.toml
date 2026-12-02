@@ -1,0 +1,8 @@
+[instrument]
+id = "ai.caliperapp.sd-word-attribution"
+name = "Word Attribution"
+version = "0.1.0"
+kind = "blueprint"
+tag = "Demo"
+summary = "Interactive 3-D DAAM word attribution stack showing where each prompt word lands over the 512x512 predicted reef image across all 51 evaluations."
+blueprint = "word_attribution.blueprint.toml"
