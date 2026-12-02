@@ -13,7 +13,7 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from .architecture import SLABS
+from .architecture import SLABS, SLAB_OFFSETS, SLABS_PACKED_SHAPE, pack_slabs
 
 ATTENTION_MODULE_VIEWS: tuple[tuple[str, str], ...] = (
     ("down_blocks.2.attentions.0.transformer_blocks.0.attn2", "attn/down2.0"),
@@ -223,6 +223,8 @@ class LiveDiffusionStream(AbstractContextManager):
         self.last_evaluation = 0
         self._caliper = None
         self._torch = None
+        self._holder = None
+        self._watch = None
         self._stop_action = None
         self._stop_requested = False
         self._offered = False
@@ -238,6 +240,7 @@ class LiveDiffusionStream(AbstractContextManager):
         names: list[str] = []
         if self.include_slabs:
             names.extend(slab["name"] for slab in SLABS)
+            names.append("slabs_packed")
             names.append("slab_stats")
         if self.include_attention:
             names.extend(ATTENTION_VIEW_NAMES)
@@ -299,6 +302,11 @@ class LiveDiffusionStream(AbstractContextManager):
                     zeros = torch.zeros((slab["res"], slab["res"]), dtype=torch.float32)
                     caliper.show(zeros, name=slab["name"], cmap="viridis", vmin=0.0, vmax=1e-6, rate=0)
                 caliper.show(
+                    torch.zeros(SLABS_PACKED_SHAPE, dtype=torch.float32),
+                    name="slabs_packed",
+                    rate=0,
+                )
+                caliper.show(
                     torch.zeros((len(SLABS), 6), dtype=torch.float32),
                     name="slab_stats",
                     rate=0,
@@ -334,6 +342,29 @@ class LiveDiffusionStream(AbstractContextManager):
         self._offered = True
         return True
 
+    def _installed_program_states(self) -> list[str]:
+        if self._caliper is None:
+            return []
+        programs = getattr(self._caliper, "_programs", None)
+        status_fn = getattr(programs, "status", None)
+        if not callable(status_fn):
+            return []
+        try:
+            items = status_fn()
+        except Exception:
+            return []
+        return [str(item.get("state") or "") for item in items if isinstance(item, dict)]
+
+    def _warmup_programs(self) -> None:
+        if self._caliper is None:
+            return
+        programs = getattr(self._caliper, "_programs", None)
+        if programs is None or not getattr(programs, "ACTIVE", False):
+            return
+        warmup = int(getattr(programs, "WARMUP_STEPS", 0))
+        for _ in range(max(0, warmup)):
+            self._caliper.step(0)
+
     def __enter__(self) -> "LiveDiffusionStream":
         import caliper
         import torch
@@ -343,12 +374,9 @@ class LiveDiffusionStream(AbstractContextManager):
         self._closed = False
         self._stop_requested = False
         self._offered = False
+        self._holder = None
+        self._watch = None
 
-        self._stop_action = caliper.action(
-            "caliper.stop",
-            self._handle_stop,
-            help="Ends the diffusion stream cleanly at the current evaluation.",
-        )
         if self.include_slabs:
             caliper.items("slabs", details={"label": [slab["name"] for slab in SLABS]})
         if self.word_labels:
@@ -359,6 +387,37 @@ class LiveDiffusionStream(AbstractContextManager):
         self.server = caliper.serve(control=True)
         if already_running:
             print(self.server.url, flush=True)
+
+        if self.include_slabs:
+            device = torch.device("mps") if torch.backends.mps.is_available() else torch.device("cpu")
+
+            class _SlabTensorHolder(torch.nn.Module):
+                def __init__(self) -> None:
+                    super().__init__()
+                    self.register_buffer(
+                        "slabs_packed",
+                        torch.zeros(SLABS_PACKED_SHAPE, dtype=torch.float32, device=device),
+                    )
+                    self.register_buffer(
+                        "slab_stats",
+                        torch.zeros((len(SLABS), 6), dtype=torch.float32, device=device),
+                    )
+
+            self._holder = _SlabTensorHolder()
+            self._watch = caliper.watch(
+                self._holder,
+                optimizer=None,
+                activations=False,
+                gradients=False,
+                groups=False,
+                scene=False,
+            )
+
+        self._stop_action = caliper.action(
+            "caliper.stop",
+            self._handle_stop,
+            help="Ends the diffusion stream cleanly at the current evaluation.",
+        )
 
         if self.link_file:
             _write_link_file(self.link_file, self.server.url)
@@ -371,18 +430,24 @@ class LiveDiffusionStream(AbstractContextManager):
                     if not self._offered:
                         self.pre_offer()
                         caliper.flush(timeout=0.5)
-                    # Let an attaching viewer receive VIEWS and finish its initial SUBSCRIBE batch.
-                    grace_end = min(deadline, time.monotonic() + 0.35)
+                    # Let an attaching viewer receive VIEWS, subscribe, and install any piece programs.
+                    grace_end = min(deadline, time.monotonic() + 1.0)
                     last_count = self._subscription_count()
-                    stable_since = time.monotonic() if last_count > 0 else None
+                    last_progs = tuple(self._installed_program_states())
+                    stable_since = time.monotonic() if (last_count > 0 or last_progs) else None
                     while time.monotonic() < grace_end:
                         count = self._subscription_count()
-                        if count != last_count:
+                        progs = tuple(self._installed_program_states())
+                        if count != last_count or progs != last_progs:
                             last_count = count
-                            stable_since = time.monotonic() if count > 0 else None
-                        elif stable_since is not None and time.monotonic() - stable_since >= 0.03:
-                            break
+                            last_progs = progs
+                            stable_since = time.monotonic() if (count > 0 or progs) else None
+                        elif stable_since is not None and time.monotonic() - stable_since >= 0.08:
+                            if not any(s == "waiting" for s in progs):
+                                break
                         time.sleep(0.01)
+                    if self._installed_program_states():
+                        self._warmup_programs()
                     break
                 time.sleep(0.02)
         return self
@@ -411,20 +476,36 @@ class LiveDiffusionStream(AbstractContextManager):
         step_index = int(evaluation)
         self.last_evaluation = step_index
 
+        packed_slabs: np.ndarray | None = None
+        slab_arrays: list[tuple[str, np.ndarray, float, float]] = []
+        stats_rows: np.ndarray | None = None
+        if slab_maps is not None:
+            packed_slabs = _writable_array(pack_slabs(slab_maps), np.float32)
+            stats_rows = np.zeros((len(SLABS), 6), dtype=np.float32)
+            for index, spec in enumerate(SLABS):
+                name = spec["name"]
+                slab_2d = _writable_array(slab_maps[name], np.float32)
+                p1, p99 = (float(value) for value in np.percentile(slab_2d, [1.0, 99.0]))
+                if p99 <= p1:
+                    p99 = p1 + 1e-6
+                slab_arrays.append((name, slab_2d, p1, p99))
+                slab_min = float(np.min(slab_2d))
+                slab_max = float(np.max(slab_2d))
+                slab_mean = float(np.mean(slab_2d))
+                stats_rows[index] = (p1, p99, slab_min, slab_max, slab_mean, float(spec["res"]))
+            if self._holder is not None:
+                with torch.no_grad():
+                    self._holder.slabs_packed.copy_(torch.from_numpy(packed_slabs))
+                    self._holder.slab_stats.copy_(torch.from_numpy(stats_rows))
+
         caliper.step(step_index)
         if self._stop_requested:
             self.close()
             raise SystemExit(0)
 
         with self._immediate():
-            if slab_maps is not None:
-                stats_rows = np.zeros((len(SLABS), 6), dtype=np.float32)
-                for index, spec in enumerate(SLABS):
-                    name = spec["name"]
-                    slab_2d = _writable_array(slab_maps[name], np.float32)
-                    p1, p99 = (float(value) for value in np.percentile(slab_2d, [1.0, 99.0]))
-                    if p99 <= p1:
-                        p99 = p1 + 1e-6
+            if slab_maps is not None and packed_slabs is not None and stats_rows is not None:
+                for name, slab_2d, p1, p99 in slab_arrays:
                     caliper.show(
                         torch.from_numpy(slab_2d),
                         name=name,
@@ -433,16 +514,7 @@ class LiveDiffusionStream(AbstractContextManager):
                         vmax=p99,
                         rate=0,
                     )
-                    if slab_channel_stats is not None and name in slab_channel_stats:
-                        ch = slab_channel_stats[name]
-                        mean_avg = float(np.mean(ch["mean"]))
-                        std_avg = float(np.mean(ch["std"]))
-                        max_peak = float(np.max(ch["max"]))
-                    else:
-                        mean_avg = float(np.mean(slab_2d))
-                        std_avg = float(np.std(slab_2d))
-                        max_peak = float(np.max(slab_2d))
-                    stats_rows[index] = (p1, p99, mean_avg, std_avg, max_peak, float(spec["res"]))
+                caliper.show(torch.from_numpy(packed_slabs), name="slabs_packed", rate=0)
                 caliper.show(torch.from_numpy(stats_rows), name="slab_stats", rate=0, items="slabs")
 
             if attention is not None:
@@ -536,6 +608,8 @@ class LiveDiffusionStream(AbstractContextManager):
         caliper = self._caliper
         server, self.server = self.server, None
         action, self._stop_action = self._stop_action, None
+        watch, self._watch = self._watch, None
+        self._holder = None
         if caliper is not None:
             try:
                 caliper.flush(timeout=2.0)
@@ -544,6 +618,11 @@ class LiveDiffusionStream(AbstractContextManager):
         if action is not None:
             try:
                 action.remove()
+            except Exception:
+                pass
+        if watch is not None:
+            try:
+                watch.remove()
             except Exception:
                 pass
         try:

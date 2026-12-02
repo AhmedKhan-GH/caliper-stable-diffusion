@@ -1,0 +1,8 @@
+[instrument]
+id = "ai.caliperapp.sd-unet-3d"
+name = "Model 3D"
+version = "0.1.0"
+kind = "blueprint"
+tag = "Demo"
+summary = "Interactive 3-D Stable Diffusion 1.5 U-Net showing all 18 Viridis activation slabs, 12 skip connections, guided x0 preview, continuous evaluation scrub bar, and pinned slab readouts."
+blueprint = "unet.blueprint.toml"

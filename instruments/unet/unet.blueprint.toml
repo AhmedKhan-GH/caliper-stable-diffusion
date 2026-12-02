@@ -1,0 +1,63 @@
+caliper_blueprint = 4
+
+[instrument]
+title = "Model 3D"
+
+[[source]]
+id = "slabs_packed"
+catalog = "live:slabs_packed"
+history = 64
+
+[[source]]
+id = "slab_stats"
+catalog = "live:slab_stats"
+history = 64
+
+[[source]]
+id = "x0"
+catalog = "live:x0"
+history = 64
+
+[[source]]
+id = "eval_meta"
+catalog = "live:eval_meta"
+history = 64
+
+[[state]]
+id = "selected_slab"
+title = "Pinned Slab"
+type = "integer"
+default = -1
+min = -1.0
+max = 17.0
+
+[[state]]
+id = "hovered_slab"
+title = "Hovered Slab"
+type = "integer"
+default = -1
+min = -1.0
+max = 17.0
+
+[[panel]]
+id = "unet"
+primitive = "ui"
+title = "Model 3D"
+bind = { eval_meta = "eval_meta", slab_stats = "slab_stats", slabs_packed = "slabs_packed", x0 = "x0" }
+
+[[program]]
+id = "unet_slabs"
+title = "U-Net 3-D Slabs"
+piece = { from = "workspace", hash = "sha256:9cf24ada71eb9fb156012d905242e8df9dbe61bd8eafd9f2b271da8258436119", name = "unet_slabs", version = 1 }
+panel = "unet"
+bind = { slab_stats = "live:slab_stats", slabs_packed = "live:slabs_packed" }
+params = { hovered_slab = { state = "hovered_slab" }, selected_slab = { state = "selected_slab" } }
+
+[[program]]
+id = "unet_stage"
+title = "U-Net 3-D Stage"
+piece = { from = "workspace", hash = "sha256:48c8ea22e3288e956a26a3b2cd02ad78a7f0ec7551d0616f1e9abd4ae22e408c", name = "unet_stage", version = 1 }
+panel = "unet"
+
+[layout]
+panel = "unet"

@@ -14,7 +14,7 @@ import pytest
 import torch
 
 from caliper_diffusion import attribution, capture
-from caliper_diffusion.architecture import SLABS
+from caliper_diffusion.architecture import SLABS, SLAB_OFFSETS, SLABS_PACKED_SHAPE, pack_slabs
 from caliper_diffusion.caliper_record import write_recording
 from caliper_diffusion.instrumentation import CaptureHooks
 from caliper_diffusion.live_stream import (
@@ -93,6 +93,7 @@ def test_live_stream_delivers_step_by_step_before_subsequent_evaluations(
         "latent",
         "mid",
         "up3",
+        "slabs_packed",
         "slab_stats",
         "attn/down2.0",
         "attn/mean",
@@ -237,7 +238,7 @@ def test_live_stream_delivers_step_by_step_before_subsequent_evaluations(
     # Every configured view was offered.
     expected_offered = set(
         [s["name"] for s in SLABS]
-        + ["slab_stats", *ATTENTION_VIEW_NAMES, "attn/mean", "x0", "x0_full", "eval_meta",
+        + ["slabs_packed", "slab_stats", *ATTENTION_VIEW_NAMES, "attn/mean", "x0", "x0_full", "eval_meta",
            "daam_words", "daam_tokens", "daam_ranges"]
     )
     assert expected_offered <= seen_view_names
@@ -260,19 +261,34 @@ def test_live_stream_delivers_step_by_step_before_subsequent_evaluations(
             assert meta["vmin"] == pytest.approx(float(p1), rel=1e-5)
             assert meta["vmax"] == pytest.approx(float(p99), rel=1e-5)
 
+        packed_arr, _, _ = received[("slabs_packed", e)]
+        assert packed_arr.shape == SLABS_PACKED_SHAPE == (468, 64)
+        assert packed_arr.dtype == np.float32
+        np.testing.assert_array_equal(packed_arr, pack_slabs(slab_maps))
+        packed_flat = packed_arr.reshape(-1)
+        for spec in SLABS:
+            name = spec["name"]
+            res = spec["res"]
+            start = SLAB_OFFSETS[name]
+            np.testing.assert_array_equal(
+                packed_flat[start : start + res * res].reshape(res, res),
+                slab_maps[name],
+            )
+
         stats_arr, _, _ = received[("slab_stats", e)]
         assert stats_arr.shape == (18, 6)
         assert stats_arr.dtype == np.float32
         for idx, spec in enumerate(SLABS):
             name = spec["name"]
-            p1, p99 = np.percentile(slab_maps[name], [1.0, 99.0])
+            slab_2d = slab_maps[name]
+            p1, p99 = np.percentile(slab_2d, [1.0, 99.0])
             expected_row = np.array(
                 [
                     float(p1),
                     float(p99),
-                    float(np.mean(slab_ch[name]["mean"])),
-                    float(np.mean(slab_ch[name]["std"])),
-                    float(np.max(slab_ch[name]["max"])),
+                    float(np.min(slab_2d)),
+                    float(np.max(slab_2d)),
+                    float(np.mean(slab_2d)),
                     float(spec["res"]),
                 ],
                 dtype=np.float32,
@@ -610,3 +626,31 @@ def test_daam_accumulator_chains_with_capture_hooks() -> None:
         torch.testing.assert_close(actual_out, expected_out, rtol=0, atol=0)
     assert isinstance(target.processor, AttnProcessor2_0)
     assert not unet._forward_hooks and not unet._forward_pre_hooks
+
+
+def test_pack_slabs_layout_and_expected_views() -> None:
+    assert SLABS_PACKED_SHAPE == (468, 64)
+    assert SLAB_OFFSETS["latent"] == 0
+    assert SLAB_OFFSETS["conv_in"] == 4096
+    assert SLAB_OFFSETS["mid"] == 14976
+    assert SLAB_OFFSETS["conv_out"] == 25856
+    assert SLAB_OFFSETS["conv_out"] + 64 * 64 == 468 * 64 == 29952
+
+    rng = np.random.default_rng(7)
+    maps = {
+        spec["name"]: rng.normal(size=(spec["res"], spec["res"])).astype(np.float32)
+        for spec in SLABS
+    }
+    packed = pack_slabs(maps)
+    assert packed.shape == (468, 64)
+    assert packed.dtype == np.float32
+    flat = packed.reshape(-1)
+    for spec in SLABS:
+        start = SLAB_OFFSETS[spec["name"]]
+        res = spec["res"]
+        np.testing.assert_array_equal(flat[start : start + res * res].reshape(res, res), maps[spec["name"]])
+
+    stream = LiveDiffusionStream(valid_tokens=len(REEF_TOKENS), words=REEF_WORDS, include_slabs=True)
+    views = stream.expected_views()
+    assert "slabs_packed" in views
+    assert "slab_stats" in views

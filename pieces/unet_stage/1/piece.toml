@@ -1,0 +1,6 @@
+name = "unet_stage"
+version = 1
+description = "Interactive 3-D Stable Diffusion 1.5 U-Net stage with knee-leader labels, XYZ gizmo, x0 preview, continuous evaluation scrub bar, and pinned slab readout"
+hash = "sha256:48c8ea22e3288e956a26a3b2cd02ad78a7f0ec7551d0616f1e9abd4ae22e408c"
+[ui]
+frame_ms = 16
