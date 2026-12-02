@@ -19,3 +19,5 @@ attribution/raw.npz
 finetune/data/
 finetune/runs/
 runs/
+journal/
+workspace.duckdb
