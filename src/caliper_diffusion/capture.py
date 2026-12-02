@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import importlib.metadata
 import json
 import os
@@ -20,8 +21,10 @@ SEED = 42
 STEPS = 50
 
 
-def configure_environment(root: Path):
+def configure_environment(root: Path, *, live: bool = False):
     """Keep task caches local and prevent implicit Hub credentials and telemetry."""
+    from .live_stream import is_live_enabled
+
     if os.environ.get("HF_HOME"):
         hf_home = Path(os.environ["HF_HOME"])
     elif (PACKAGE_ROOT.parent / "demo.json").is_file():
@@ -40,7 +43,11 @@ def configure_environment(root: Path):
         path.mkdir(parents=True, exist_ok=True)
         os.environ[key] = str(path)
     os.environ.update(HF_HUB_DISABLE_IMPLICIT_TOKEN="1", HF_HUB_DISABLE_TELEMETRY="1",
-                      DO_NOT_TRACK="1", CALIPER_NETIO="0", CALIPER_TEST_NO_WINDOW="1")
+                      DO_NOT_TRACK="1")
+    if is_live_enabled(live):
+        os.environ.setdefault("CALIPER_SESSION", "0")
+    else:
+        os.environ.update(CALIPER_NETIO="0", CALIPER_TEST_NO_WINDOW="1")
     os.environ.pop("HF_TOKEN", None)
     os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
 
@@ -173,8 +180,23 @@ def step_records(timesteps):
     return records
 
 
-def run(root: Path, *, accept_license: bool = False) -> dict:
-    configure_environment(root)
+def run(
+    root: Path,
+    *,
+    accept_license: bool = False,
+    live: bool = False,
+    with_daam: bool = False,
+    wait_viewer: float | None = None,
+    hold_seconds: float = 0.0,
+    no_export: bool = False,
+) -> dict:
+    from .live_stream import DaamAccumulator, LiveDiffusionStream, extract_words, is_live_enabled
+
+    live_active = is_live_enabled(live)
+    if live_active:
+        configure_environment(root, live=True)
+    else:
+        configure_environment(root)
     import numpy as np
     import torch
     from diffusers import StableDiffusionPipeline
@@ -188,7 +210,7 @@ def run(root: Path, *, accept_license: bool = False) -> dict:
         raise RuntimeError("MPS GPU is unavailable. No model download or generation was attempted.")
     outputs = (root / "export", root / "proof.png", root / "recording.calrec",
                root / "capture.npz", root / "run.json", root / "final.png")
-    if any(path.exists() for path in outputs):
+    if not no_export and any(path.exists() for path in outputs):
         raise FileExistsError("Capture outputs already exist. Choose a new folder with --output DIR or preserve existing files.")
 
     ensure_model_license(accept_license=accept_license)
@@ -210,8 +232,14 @@ def run(root: Path, *, accept_license: bool = False) -> dict:
     tokens = [{"index": i, "id": token, "text": pipe.tokenizer.decode([token]),
                "role": "padding" if i >= valid else "special" if i in (0, valid - 1) else "prompt"}
               for i, token in enumerate(ids)]
+    words = extract_words(tokens, valid)
+    word_indices = [word["index"] for word in words]
     frames, clean_latents, timings = [], [], []
     original_step = pipe.scheduler.step
+    schedule_records: list[dict] | None = None
+    active_stream: LiveDiffusionStream | None = None
+    active_capture = None
+    active_daam: DaamAccumulator | None = None
 
     def decode_tensor(latent):
         image = pipe.vae.decode(latent.to(dtype=torch.float32) / pipe.vae.config.scaling_factor,
@@ -226,20 +254,70 @@ def run(root: Path, *, accept_license: bool = False) -> dict:
         return Image.fromarray(pixels)
 
     def scheduler_step(model_output, timestep, sample, *args, **kwargs):
+        nonlocal schedule_records
         clean = predict_x0(sample, model_output, pipe.scheduler.alphas_cumprod[int(timestep)])
         clean_latents.append(clean.cpu().numpy()[0])
         full = decode(clean)
         if full.size != (512, 512):
             raise ValueError("Expected a 512 pixel VAE decode")
-        frames.append(np.asarray(full.resize((128, 128), Image.Resampling.LANCZOS)))
+        x0_128 = np.asarray(full.resize((128, 128), Image.Resampling.LANCZOS))
+        frames.append(x0_128)
+        if active_stream is not None and active_capture is not None:
+            if schedule_records is None:
+                schedule_records = step_records(pipe.scheduler.timesteps)
+            eval_index = len(frames)
+            record = schedule_records[eval_index - 1]
+            slab_maps = {name: values[-1] for name, values in active_capture.maps.items()}
+            slab_ch = {
+                name: {stat_key: stat_vals[-1] for stat_key, stat_vals in group.items()}
+                for name, group in active_capture.channel_stats.items()
+            }
+            attn_step = {path: values[-1] for path, values in active_capture.attention.items()}
+            daam_tokens_3d = None
+            daam_words_3d = None
+            if active_daam is not None:
+                daam_tokens_3d = active_daam.current_daam()
+                daam_words_3d = daam_tokens_3d[word_indices]
+            active_stream.publish_evaluation(
+                eval_index,
+                inference_step=record["inference_step"],
+                timestep=int(timestep),
+                startup_correction=record["startup_correction"],
+                x0_128=x0_128,
+                x0_512=np.asarray(full, dtype=np.uint8),
+                slab_maps=slab_maps,
+                slab_channel_stats=slab_ch,
+                attention=attn_step,
+                daam_words_3d=daam_words_3d,
+                daam_tokens_3d=daam_tokens_3d,
+                daam_word_indices=word_indices if daam_words_3d is not None else None,
+            )
         result = original_step(model_output, timestep, sample, *args, **kwargs)
         timings.append(time.monotonic() - started)
         print(f"Evaluation {len(frames)}: timestep {int(timestep)}, elapsed {timings[-1]:.1f}s", flush=True)
         return result
 
+    stream_ctx = (
+        LiveDiffusionStream(
+            valid_tokens=valid,
+            words=words,
+            include_slabs=True,
+            include_attention=True,
+            include_daam=bool(with_daam),
+            wait_viewer=wait_viewer,
+            hold_seconds=hold_seconds,
+        )
+        if live_active
+        else nullcontext()
+    )
+    daam_ctx = DaamAccumulator(pipe.unet, valid) if (live_active and with_daam) else nullcontext()
+
     pipe.scheduler.step = scheduler_step
     try:
-        with torch.inference_mode(), CaptureHooks(pipe.unet) as capture:
+        with stream_ctx as stream, torch.inference_mode(), CaptureHooks(pipe.unet) as capture, daam_ctx as daam:
+            active_stream = stream if live_active else None
+            active_capture = capture
+            active_daam = daam if (live_active and with_daam) else None
             # Use pipeline defaults for guidance, scheduler, and the safety checker.
             result = pipe(PROMPT, height=512, width=512, num_inference_steps=STEPS,
                           generator=torch.Generator(device="cpu").manual_seed(SEED),
@@ -253,10 +331,17 @@ def run(root: Path, *, accept_license: bool = False) -> dict:
             )[0]
         maps, stats, attention = capture.arrays()
     finally:
+        active_stream = None
+        active_capture = None
+        active_daam = None
         pipe.scheduler.step = original_step
     records = step_records(pipe.scheduler.timesteps)
     if len(records) != len(frames) or len(frames) != 51:
         raise ValueError("Expected the shipped PNDM schedule with 51 evaluations")
+    if no_export:
+        summary = {"evaluations": len(frames), "elapsed_seconds": time.monotonic() - started, "live": live_active}
+        print(json.dumps(summary), flush=True)
+        return summary
     x0 = np.stack(frames)
     final.save(root / "final.png")
     packages = {name: importlib.metadata.version(name) for name in
@@ -324,14 +409,40 @@ def main(argv=None):
                         help="accept the CreativeML OpenRAIL-M license for the first-run model download")
     parser.add_argument("--export-only", type=Path, metavar="DIR",
                         help="rebuild the website bundle into the empty directory DIR from capture.npz")
+    parser.add_argument("--live", action="store_true",
+                        help="stream per-evaluation activations, attention, and previews over Caliper")
+    parser.add_argument("--with-daam", action="store_true",
+                        help="also accumulate and stream DAAM word attribution maps during a live run")
+    parser.add_argument("--wait-viewer", type=float, default=None, metavar="SECONDS",
+                        help="wait up to SECONDS for a viewer to attach before evaluation 1")
+    parser.add_argument("--hold-seconds", type=float, default=0.0, metavar="SECONDS",
+                        help="keep the live stream open for SECONDS after evaluation 51")
+    parser.add_argument("--no-export", action="store_true",
+                        help="skip writing capture.npz, recording.calrec, and offline export files")
     args = parser.parse_args(argv)
     try:
         if args.export_only:
             print(json.dumps(export_only(Path.cwd(), args.export_only.resolve())), flush=True)
             return
-        target = args.output.resolve() if args.output is not None else Path.cwd()
+        if args.output is not None:
+            target = args.output.resolve()
+        elif os.environ.get("CALIPER_RUN_DIR"):
+            target = (Path(os.environ["CALIPER_RUN_DIR"]) / "capture").resolve()
+        else:
+            target = Path.cwd()
         target.mkdir(parents=True, exist_ok=True)
-        run(target, accept_license=args.accept_license)
+        extra: dict = {}
+        if args.live:
+            extra["live"] = True
+        if args.with_daam:
+            extra["with_daam"] = True
+        if args.wait_viewer is not None:
+            extra["wait_viewer"] = args.wait_viewer
+        if args.hold_seconds:
+            extra["hold_seconds"] = args.hold_seconds
+        if args.no_export:
+            extra["no_export"] = True
+        run(target, accept_license=args.accept_license, **extra)
     except (RuntimeError, ValueError, FileExistsError) as exc:
         raise SystemExit(str(exc)) from exc
 
