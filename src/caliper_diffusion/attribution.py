@@ -15,7 +15,7 @@ aggregate as it accumulates, not a separate method.
 
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 import json
 import math
 import os
@@ -135,7 +135,15 @@ def cumulative_daam(maps: dict[str, np.ndarray]) -> np.ndarray:
     return np.stack([daam_global({name: value[e] for name, value in sums.items()}) for e in range(count)])
 
 
-def run(root: Path, *, output: Path | None = None, accept_license: bool = False) -> dict:
+def run(
+    root: Path,
+    *,
+    output: Path | None = None,
+    accept_license: bool = False,
+    live: bool = False,
+    wait_viewer: float | None = None,
+    hold_seconds: float = 0.0,
+) -> dict:
     from .capture import (
         MODEL,
         MODEL_REVISION,
@@ -147,8 +155,13 @@ def run(root: Path, *, output: Path | None = None, accept_license: bool = False)
         mark_demo_models_downloaded,
         step_records,
     )
+    from .live_stream import LiveDiffusionStream, extract_words, is_live_enabled
 
-    configure_environment(root)
+    live_active = is_live_enabled(live)
+    if live_active:
+        configure_environment(root, live=True)
+    else:
+        configure_environment(root)
     import torch
     from diffusers import StableDiffusionPipeline
     from PIL import Image
@@ -156,7 +169,12 @@ def run(root: Path, *, output: Path | None = None, accept_license: bool = False)
 
     if not torch.backends.mps.is_available():
         raise RuntimeError("MPS GPU is unavailable. No generation was attempted.")
-    out = output.resolve() if output is not None else (root / "attribution")
+    if output is not None:
+        out = output.resolve()
+    elif os.environ.get("CALIPER_RUN_DIR"):
+        out = (Path(os.environ["CALIPER_RUN_DIR"]) / "attribution").resolve()
+    else:
+        out = root / "attribution"
     if out.exists():
         raise FileExistsError(f"{out} already exists. Preserve it or pass --output DIR with a new path.")
     ensure_model_license(accept_license=accept_license)
@@ -178,24 +196,71 @@ def run(root: Path, *, output: Path | None = None, accept_license: bool = False)
     tokens = [pipe.tokenizer.decode([token]) for token in ids]
     if valid != len(pipe.tokenizer.tokenize(PROMPT)) + 2:
         raise ValueError("Valid tokens must run from SOS to EOS, as the reference keeps them")
+    words = extract_words(tokens, valid)
+    word_indices = [word["index"] for word in words]
 
     frames, timings = [], []
     original_step = pipe.scheduler.step
+    schedule_records: list[dict] | None = None
+    running_sums: dict[str, np.ndarray] = {}
+    active_stream: LiveDiffusionStream | None = None
+    active_hooks: AttributionHooks | None = None
 
     def scheduler_step(model_output, timestep, sample, *args, **kwargs):
+        nonlocal schedule_records
         clean = predict_x0(sample, model_output, pipe.scheduler.alphas_cumprod[int(timestep)])
         image = pipe.vae.decode(clean.float() / pipe.vae.config.scaling_factor, return_dict=False)[0]
         image = (image / 2 + 0.5).clamp(0, 1)[0].permute(1, 2, 0).float().cpu().numpy()
         full = Image.fromarray((image * 255).round().astype(np.uint8))
-        frames.append(np.asarray(full))  # the full 512 px decode, so the website image stays sharp
+        x0_512 = np.asarray(full)
+        frames.append(x0_512)  # the full 512 px decode, so the website image stays sharp
+        if active_stream is not None and active_hooks is not None:
+            if schedule_records is None:
+                schedule_records = step_records(pipe.scheduler.timesteps)
+            eval_index = len(frames)
+            record = schedule_records[eval_index - 1]
+            for layer_name, layer_maps in active_hooks.maps.items():
+                latest = layer_maps[-1]
+                prev = running_sums.get(layer_name)
+                running_sums[layer_name] = latest.copy() if prev is None else (prev + latest)
+            daam_tokens_3d = daam_global(running_sums)
+            daam_words_3d = daam_tokens_3d[word_indices]
+            x0_128 = np.asarray(full.resize((128, 128), Image.Resampling.LANCZOS))
+            active_stream.publish_evaluation(
+                eval_index,
+                inference_step=record["inference_step"],
+                timestep=int(timestep),
+                startup_correction=record["startup_correction"],
+                x0_128=x0_128,
+                x0_512=x0_512,
+                daam_words_3d=daam_words_3d,
+                daam_tokens_3d=daam_tokens_3d,
+                daam_word_indices=word_indices,
+            )
         result = original_step(model_output, timestep, sample, *args, **kwargs)
         timings.append(time.monotonic() - started)
         print(f"Evaluation {len(frames)}: timestep {int(timestep)}, elapsed {timings[-1]:.1f}s", flush=True)
         return result
 
+    stream_ctx = (
+        LiveDiffusionStream(
+            valid_tokens=valid,
+            words=words,
+            include_slabs=False,
+            include_attention=False,
+            include_daam=True,
+            wait_viewer=wait_viewer,
+            hold_seconds=hold_seconds,
+        )
+        if live_active
+        else nullcontext()
+    )
+
     pipe.scheduler.step = scheduler_step
     try:
-        with torch.inference_mode(), AttributionHooks(pipe.unet, valid) as hooks:
+        with stream_ctx as stream, torch.inference_mode(), AttributionHooks(pipe.unet, valid) as hooks:
+            active_stream = stream if live_active else None
+            active_hooks = hooks
             # The same call as the main capture, so the reef matches demo 1.
             result = pipe(PROMPT, height=512, width=512, num_inference_steps=STEPS,
                           generator=torch.Generator(device="cpu").manual_seed(SEED), output_type="latent")
@@ -208,6 +273,8 @@ def run(root: Path, *, output: Path | None = None, accept_license: bool = False)
             )[0]
         maps = hooks.arrays()
     finally:
+        active_stream = None
+        active_hooks = None
         pipe.scheduler.step = original_step
     records = step_records(pipe.scheduler.timesteps)
     if len(frames) != 51 or len(records) != 51:
@@ -215,8 +282,6 @@ def run(root: Path, *, output: Path | None = None, accept_license: bool = False)
     final.save(out / "final.png")
 
     cumulative = cumulative_daam(maps)
-    words = [{"index": i, "text": text} for i, text in enumerate(tokens)
-             if 0 < i < valid - 1 and any(c.isalnum() for c in text)]
     layers = [{"name": name, "side": int(value.shape[-1]), "factor": factor_of(value.shape[-1]),
                "used": factor_of(value.shape[-1]) != SKIPPED_FACTOR} for name, value in maps.items()]
     np.savez_compressed(out / "raw.npz", x0=np.stack(frames), daam_cumulative=cumulative,
@@ -276,12 +341,26 @@ def main(argv=None):
                         help="accept the CreativeML OpenRAIL-M license for the first-run model download")
     parser.add_argument("--export-web", type=Path, metavar="DIR",
                         help="write the website bundle into the empty directory DIR from attribution/")
+    parser.add_argument("--live", action="store_true",
+                        help="stream per-evaluation DAAM maps and x0 previews over Caliper")
+    parser.add_argument("--wait-viewer", type=float, default=None, metavar="SECONDS",
+                        help="wait up to SECONDS for a viewer to attach before evaluation 1")
+    parser.add_argument("--hold-seconds", type=float, default=0.0, metavar="SECONDS",
+                        help="keep the live stream open for SECONDS after evaluation 51")
     args = parser.parse_args(argv)
     try:
         if args.export_web:
             print(json.dumps(export_web(Path.cwd(), args.export_web.resolve())), flush=True)
             return
-        print(json.dumps(run(Path.cwd(), output=args.output, accept_license=args.accept_license)), flush=True)
+        extra: dict = {}
+        if args.live:
+            extra["live"] = True
+        if args.wait_viewer is not None:
+            extra["wait_viewer"] = args.wait_viewer
+        if args.hold_seconds:
+            extra["hold_seconds"] = args.hold_seconds
+        print(json.dumps(run(Path.cwd(), output=args.output, accept_license=args.accept_license, **extra)),
+              flush=True)
     except (RuntimeError, ValueError, FileExistsError) as exc:
         raise SystemExit(str(exc)) from exc
 
