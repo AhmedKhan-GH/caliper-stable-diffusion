@@ -162,14 +162,39 @@ def _viewer_attached(caliper_mod) -> bool:
     return False
 
 
-def _views_subscribed(ring, names: Sequence[str]) -> bool:
+def _views_subscribed(server, names: Sequence[str]) -> bool:
+    ring = getattr(server, "ring", None)
     if ring is None or not hasattr(ring, "views"):
         return False
+    is_native = hasattr(server, "nio")
     lock = getattr(ring, "lock", None)
+
+    def _groups_ready() -> bool:
+        for name in names:
+            view = ring.views.get(name)
+            if view is None or not view.groups:
+                return False
+            if is_native and not all(group.__dict__.get("gid") is not None for group in view.groups.values()):
+                return False
+        return True
+
     if lock is not None:
         with lock:
-            return all((view := ring.views.get(name)) is not None and bool(view.groups) for name in names)
-    return all((view := ring.views.get(name)) is not None and bool(view.groups) for name in names)
+            ready = _groups_ready()
+    else:
+        ready = _groups_ready()
+    if not ready:
+        return False
+    stats_fn = getattr(server, "stats", None)
+    if callable(stats_fn):
+        try:
+            conns = stats_fn().get("connections") or []
+        except Exception:
+            conns = []
+        attached = [conn for conn in conns if isinstance(conn, dict) and conn.get("attached")]
+        if attached and not all(int(conn.get("subscriptions", 0)) >= len(names) for conn in attached):
+            return False
+    return True
 
 
 def _prepare_live_views(
@@ -208,10 +233,10 @@ def _prepare_live_views(
     if ring is not None and wait_subscribe > 0.0:
         deadline = time.monotonic() + wait_subscribe
         while time.monotonic() < deadline:
-            if _views_subscribed(ring, LIVE_SNAPSHOT_VIEWS):
+            if _views_subscribed(server, LIVE_SNAPSHOT_VIEWS):
                 return True
             time.sleep(0.01)
-    return _views_subscribed(ring, LIVE_SNAPSHOT_VIEWS)
+    return _views_subscribed(server, LIVE_SNAPSHOT_VIEWS)
 
 
 def load_images(folder: Path) -> list[Image.Image]:

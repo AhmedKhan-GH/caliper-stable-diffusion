@@ -390,13 +390,15 @@ class HostedFinetuneController:
         self,
         source_id: str,
         *,
-        start: int = 0,
-        count: int | None = None,
+        start: Sequence[int] | None = None,
+        count: Sequence[int] | None = None,
     ) -> dict[str, Any]:
         """Return ``catalog.sample`` for one catalog source id."""
-        kwargs: dict[str, Any] = {"id": source_id, "start": int(start)}
+        kwargs: dict[str, Any] = {"id": source_id}
+        if start is not None:
+            kwargs["start"] = [int(idx) for idx in start]
         if count is not None:
-            kwargs["count"] = int(count)
+            kwargs["count"] = [int(n) for n in count]
         return self.client.call("catalog.sample", **kwargs)
 
     def pace(self, timeout_s: float = 1.0) -> list[dict[str, Any]]:

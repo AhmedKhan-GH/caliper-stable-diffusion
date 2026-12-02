@@ -173,6 +173,23 @@ def test_controller_supports_live_fork_without_step():
     assert fork_call["params"] == [{"name": "lr", "value": 1e-3}]
 
 
+def test_controller_catalog_sample_passes_axis_arrays():
+    class _SampleStub:
+        def __init__(self) -> None:
+            self.last: tuple[str, dict[str, Any]] | None = None
+
+        def call(self, name: str, /, **args: Any) -> dict[str, Any]:
+            self.last = (name, dict(args))
+            return {"id": args["id"], "slice": {"start": [0], "shape": [2], "values": [0.0, 50.0]}}
+
+    stub = _SampleStub()
+    ctl = HostedFinetuneController(stub)
+    ctl.catalog_sample("run:finetune-1/sample/steps")
+    assert stub.last == ("catalog.sample", {"id": "run:finetune-1/sample/steps"})
+    ctl.catalog_sample("run:finetune-1/sample/steps", start=[0], count=[4])
+    assert stub.last == ("catalog.sample", {"id": "run:finetune-1/sample/steps", "start": [0], "count": [4]})
+
+
 def test_controller_surfaces_failed_run_logs():
     stub = _FakeClient(fail_fork=True)
     ctl = HostedFinetuneController(stub)

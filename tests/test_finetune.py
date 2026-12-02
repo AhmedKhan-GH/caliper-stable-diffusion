@@ -104,6 +104,53 @@ def test_format_lora_norms_packs_groups_by_steps():
         format_lora_norms([[1.0]], [0, 10])
 
 
+def test_views_subscribed_waits_for_all_attached_connections_and_native_gids():
+    class _Group:
+        def __init__(self, gid=None):
+            if gid is not None:
+                self.gid = gid
+
+    class _View:
+        def __init__(self, groups):
+            self.groups = groups
+
+    class _Ring:
+        def __init__(self, views):
+            self.views = views
+
+    class _Server:
+        def __init__(self, views, connections, native=True):
+            self.ring = _Ring(views)
+            if native:
+                self.nio = object()
+            self._connections = connections
+
+        def stats(self):
+            return {"connections": self._connections}
+
+    names = ("sample", "sample_128")
+    # Missing gid on native server -> not ready
+    srv_no_gid = _Server(
+        {"sample": _View({"g": _Group()}), "sample_128": _View({"g": _Group(2)})},
+        [{"attached": True, "subscriptions": 2}],
+    )
+    assert finetune._views_subscribed(srv_no_gid, names) is False
+
+    # Second attached connection (RunConnection) not yet subscribed -> not ready
+    srv_partial = _Server(
+        {"sample": _View({"g": _Group(1)}), "sample_128": _View({"g": _Group(2)})},
+        [{"attached": True, "subscriptions": 0}, {"attached": True, "subscriptions": 2}],
+    )
+    assert finetune._views_subscribed(srv_partial, names) is False
+
+    # Both attached connections subscribed and gids assigned -> ready
+    srv_ready = _Server(
+        {"sample": _View({"g": _Group(1)}), "sample_128": _View({"g": _Group(2)})},
+        [{"attached": True, "subscriptions": 2}, {"attached": True, "subscriptions": 2}],
+    )
+    assert finetune._views_subscribed(srv_ready, names) is True
+
+
 def test_finetune_script_is_directly_runnable():
     script = Path(finetune.__file__).resolve()
     proc = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True, check=False)
