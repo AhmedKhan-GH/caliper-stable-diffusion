@@ -16,6 +16,7 @@ local FOCUS_LIFT_SELF = 0.14
 local FOCUS_LIFT_ABOVE = 0.09
 
 -- Palette tokens matching site/attribution-view.js and Caliper's warm dark surfaces.
+local COL_STAGE_DEEP = theme.rgba(18, 17, 15, 255)
 local COL_BG_CARD = theme.rgba(24, 23, 21, 242)
 local COL_BG_SUBTLE = theme.rgba(30, 29, 25, 235)
 local COL_BG_CHIP = theme.rgba(34, 33, 29, 225)
@@ -405,7 +406,7 @@ end
 
 local function draw_word_rail(w: number, h: number, focus_word: number, hovered_word: number): (number, number)
 	local inp = canvas.begin("word_rail", w, h)
-	canvas.rect_filled(0.0, 0.0, w, h, theme.deep)
+	canvas.rect_filled(0.0, 0.0, w, h, COL_STAGE_DEEP)
 	local lh = ui.text_line_height()
 	local track_x = 12.0
 	local label_x = 24.0
@@ -881,7 +882,7 @@ return {
 		local avail_w, avail_h = ui.avail_size()
 		local prompt_h = 58.0
 		local footer_h = 112.0
-		local rail_w = 172.0
+		local rail_w = 216.0
 		local stage_y = prompt_h + 4.0
 		local stage_h = math.max(240.0, avail_h - prompt_h - footer_h - 12.0)
 		local scene_w = math.max(320.0, avail_w - rail_w)

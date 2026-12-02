@@ -1,6 +1,6 @@
 name = "word_attribution_stage"
 version = 1
 description = "Interactive 3-D DAAM Word Attribution stage with continuous prompt and word-rail scrubbing, de-overlapped knee leaders, XYZ gizmo, focused word Jet readout, and evaluation scrubber"
-hash = "sha256:bf5a7dbe66cd345147e816e8b3a23e565d63e3b5d6503b94a6e7fd342fb4ad4c"
+hash = "sha256:87eee37d53ba6ace733108280a6ea6f091197be614a39c1574bed4edeaa90a96"
 [ui]
 frame_ms = 16
