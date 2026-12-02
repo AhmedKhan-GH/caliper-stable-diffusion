@@ -1,0 +1,115 @@
+caliper_blueprint = 4
+
+[instrument]
+title = "Fine-Tune"
+
+[[source]]
+id = "parent_sample_hist"
+catalog = "run:finetune-1/sample_128/history"
+
+[[source]]
+id = "parent_sample"
+from = "parent_sample_hist"
+  [[source.transform]]
+  op = "slice"
+  axis = 0
+  index = { state = "parent_sample_idx" }
+
+[[source]]
+id = "parent_sample_steps"
+catalog = "run:finetune-1/sample_128/steps"
+
+[[source]]
+id = "parent_lora_norms"
+catalog = "run:finetune-1/lora_norms"
+
+[[source]]
+id = "parent_lora_norm_steps"
+catalog = "run:finetune-1/lora_norm_steps"
+
+[[source]]
+id = "parent_loss"
+catalog = "run:finetune-1/loss"
+
+[[source]]
+id = "fork_sample_hist"
+catalog = "run:finetune-2/sample_128/history"
+
+[[source]]
+id = "fork_sample"
+from = "fork_sample_hist"
+  [[source.transform]]
+  op = "slice"
+  axis = 0
+  index = { state = "fork_sample_idx" }
+
+[[source]]
+id = "fork_sample_steps"
+catalog = "run:finetune-2/sample_128/steps"
+
+[[source]]
+id = "fork_lora_norms"
+catalog = "run:finetune-2/lora_norms"
+
+[[source]]
+id = "fork_lora_norm_steps"
+catalog = "run:finetune-2/lora_norm_steps"
+
+[[source]]
+id = "fork_loss_raw"
+catalog = "run:finetune-2/loss"
+
+[[source]]
+id = "fork_loss"
+from = "fork_loss_raw"
+  [[source.transform]]
+  op = "slice"
+  axis = 0
+  start = { state = "fork_loss_start" }
+
+[[state]]
+id = "selected_step"
+title = "Selected Training Step"
+type = "integer"
+default = -1
+min = -1.0
+max = 100000.0
+
+[[state]]
+id = "parent_sample_idx"
+title = "Parent Sample History Index"
+type = "integer"
+default = -1
+min = -1.0
+max = 63.0
+
+[[state]]
+id = "fork_sample_idx"
+title = "Fork Sample History Index"
+type = "integer"
+default = -1
+min = -1.0
+max = 63.0
+
+[[state]]
+id = "fork_loss_start"
+title = "Fork Loss Slice Start"
+type = "integer"
+default = 0
+min = 0.0
+max = 262144.0
+
+[[panel]]
+id = "finetune"
+primitive = "ui"
+title = "Fine-Tune"
+bind = { fork_lora_norm_steps = "fork_lora_norm_steps", fork_lora_norms = "fork_lora_norms", fork_loss = "fork_loss", fork_sample = "fork_sample", fork_sample_steps = "fork_sample_steps", parent_lora_norm_steps = "parent_lora_norm_steps", parent_lora_norms = "parent_lora_norms", parent_loss = "parent_loss", parent_sample = "parent_sample", parent_sample_steps = "parent_sample_steps" }
+
+[[program]]
+id = "finetune_stage"
+title = "Fine-Tune Stage"
+piece = { from = "workspace", name = "finetune_stage", version = 1, hash = "sha256:97e4a53f51880cdee5b4d432f5324efcd63e30b511c417ea501a064373a1d2fe" }
+panel = "finetune"
+
+[layout]
+panel = "finetune"

@@ -6,6 +6,7 @@ import argparse
 from contextlib import AbstractContextManager
 import http.client
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -19,6 +20,9 @@ from .hosted_finetune import (
     ApiClient,
     CommandClient,
     CommandError,
+    DEFAULT_FORK_ID,
+    DEFAULT_PARENT_ID,
+    HostedFinetuneController,
     HostedFinetuneError,
     McpClient,
     stop_process,
@@ -33,17 +37,28 @@ UNET_INSTRUMENT_DIR = INSTRUMENTS_DIR / "unet"
 UNET_BLUEPRINT_PATH = UNET_INSTRUMENT_DIR / "unet.blueprint.toml"
 WORD_ATTRIBUTION_INSTRUMENT_DIR = INSTRUMENTS_DIR / "word_attribution"
 WORD_ATTRIBUTION_BLUEPRINT_PATH = WORD_ATTRIBUTION_INSTRUMENT_DIR / "word_attribution.blueprint.toml"
+FINETUNE_INSTRUMENT_DIR = INSTRUMENTS_DIR / "finetune"
+FINETUNE_BLUEPRINT_PATH = FINETUNE_INSTRUMENT_DIR / "finetune.blueprint.toml"
+REPLAY_FINETUNE_SCRIPT_PATH = Path(__file__).resolve().parent / "replay_finetune.py"
 
 INSTRUMENT_VIEWS: dict[str, dict[str, Any]] = {
     "unet": {
         "blueprint_path": UNET_BLUEPRINT_PATH,
         "title": "Model 3D",
         "program_id": "unet_slabs",
+        "ui_program_id": "unet_stage",
     },
     "word_attribution": {
         "blueprint_path": WORD_ATTRIBUTION_BLUEPRINT_PATH,
         "title": "Word Attribution",
         "program_id": "word_attribution_layers",
+        "ui_program_id": "word_attribution_stage",
+    },
+    "finetune": {
+        "blueprint_path": FINETUNE_BLUEPRINT_PATH,
+        "title": "Fine-Tune",
+        "program_id": "finetune_stage",
+        "ui_program_id": "finetune_stage",
     },
 }
 
@@ -57,6 +72,9 @@ _HASH_LINE_RE = re.compile(r'^hash\s*=\s*"sha256:[0-9a-f]{64}"\s*$', re.MULTILIN
 _PIN_PIECE_RE = re.compile(r'(piece\s*=\s*\{[^}\n]*\})')
 _PIN_NAME_RE = re.compile(r'name\s*=\s*"([^"]+)"')
 _PIN_HASH_RE = re.compile(r'hash\s*=\s*"sha256:[0-9a-f]{64}"')
+_FINETUNE_RUN_PREFIX_RE = re.compile(
+    rf"run:(?:{re.escape(DEFAULT_PARENT_ID)}|{re.escape(DEFAULT_FORK_ID)})/"
+)
 
 
 class UnetAppError(HostedFinetuneError):
@@ -195,6 +213,22 @@ def register_workspace_pieces(
     return hashes
 
 
+def render_finetune_blueprint(
+    blueprint_text: str,
+    *,
+    parent_id: str = DEFAULT_PARENT_ID,
+    fork_id: str = DEFAULT_FORK_ID,
+) -> str:
+    """Substitute parent and fork managed run IDs into ``finetune.blueprint.toml`` text in one pass."""
+    if parent_id == DEFAULT_PARENT_ID and fork_id == DEFAULT_FORK_ID:
+        return blueprint_text
+    mapping = {
+        f"run:{DEFAULT_PARENT_ID}/": f"run:{parent_id}/",
+        f"run:{DEFAULT_FORK_ID}/": f"run:{fork_id}/",
+    }
+    return _FINETUNE_RUN_PREFIX_RE.sub(lambda match: mapping[match.group(0)], blueprint_text)
+
+
 def load_instrument(
     client: CommandClient,
     *,
@@ -202,6 +236,9 @@ def load_instrument(
     blueprint_path: str | Path | None = None,
     piece_hashes: Mapping[str, str] | None = None,
     staged: bool = False,
+    parent_id: str = DEFAULT_PARENT_ID,
+    fork_id: str = DEFAULT_FORK_ID,
+    settle_frames: int = 3,
 ) -> dict[str, Any]:
     """Load a diffusion instrument blueprint into Caliper App via ``blueprint.new`` + ``blueprint.set_text``."""
     spec = INSTRUMENT_VIEWS.get(view)
@@ -211,10 +248,147 @@ def load_instrument(
     target_path = Path(blueprint_path) if blueprint_path is not None else Path(spec["blueprint_path"])
     raw_text = target_path.read_text(encoding="utf-8")
     text = render_blueprint_with_hashes(raw_text, piece_hashes) if piece_hashes else raw_text
+    if view == "finetune":
+        text = render_finetune_blueprint(text, parent_id=parent_id, fork_id=fork_id)
     state = client.call("blueprint.get")
     if not state.get("open"):
         client.call("blueprint.new", title=str(spec["title"]))
-    return client.call("blueprint.set_text", text=text, staged=bool(staged))
+    reply = client.call("blueprint.set_text", text=text, staged=bool(staged))
+    if view == "finetune" and not staged and int(settle_frames) > 0:
+        wait_for_ui_frames(client, program_id=str(spec["ui_program_id"]), min_frames=int(settle_frames))
+    return reply
+
+
+def _nearest_step_index(steps: Sequence[int], target: int) -> int:
+    best_idx = 0
+    best_dist = float("inf")
+    for idx, step in enumerate(steps):
+        dist = abs(int(step) - int(target))
+        if dist < best_dist or (dist == best_dist and int(step) <= int(target)):
+            best_dist = dist
+            best_idx = idx
+    return best_idx
+
+
+def set_finetune_step(
+    client: CommandClient,
+    step: int | None,
+    *,
+    parent_steps: Sequence[int] | None = None,
+    fork_steps: Sequence[int] | None = None,
+    wait_frames: int = 3,
+) -> None:
+    """Scrub the Fine-Tune view to ``step`` (or latest when ``None`` or ``< 0``) and wait for UI settle."""
+    if step is None or int(step) < 0:
+        client.call("state.set", id="selected_step", value=-1)
+        client.call("state.set", id="parent_sample_idx", value=-1)
+        client.call("state.set", id="fork_sample_idx", value=-1)
+    else:
+        target = int(step)
+        client.call("state.set", id="selected_step", value=target)
+        if parent_steps:
+            client.call("state.set", id="parent_sample_idx", value=_nearest_step_index(parent_steps, target))
+        if fork_steps:
+            fork_start = int(fork_steps[0])
+            if target >= fork_start:
+                client.call("state.set", id="fork_sample_idx", value=_nearest_step_index(fork_steps, target))
+            else:
+                client.call("state.set", id="fork_sample_idx", value=0)
+    if int(wait_frames) > 0:
+        wait_for_ui_frames(client, program_id="finetune_stage", min_frames=int(wait_frames))
+
+
+def start_finetune_replay_runs(
+    client: CommandClient,
+    workspace_dir: str | Path,
+    *,
+    parent_source: str | Path | None = None,
+    fork_source: str | Path | None = None,
+    parent_id: str = DEFAULT_PARENT_ID,
+    fork_id: str | None = DEFAULT_FORK_ID,
+    synthetic: bool = False,
+    fork_step: int = 800,
+    steps: int = 1000,
+    sample_every: int = 50,
+    sample_delay: float = 0.035,
+    step_delay: float = 0.0,
+    checkpoint_at: Sequence[int] = (),
+    hold_after: float = 0.0,
+    wait: bool = True,
+    timeout: float = 120.0,
+) -> dict[str, Any]:
+    """Replay recorded or synthetic parent/fork fine-tune runs via ``run.start`` in Caliper App."""
+    ws = Path(workspace_dir).resolve()
+    try:
+        rel_script = REPLAY_FINETUNE_SCRIPT_PATH.resolve().relative_to(ws).as_posix()
+    except ValueError:
+        dst = ws / "scripts" / "replay_finetune.py"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPLAY_FINETUNE_SCRIPT_PATH, dst)
+        rel_script = "scripts/replay_finetune.py"
+
+    ctl = HostedFinetuneController(client)
+    started_ids: list[str] = []
+
+    parent_args: list[str] = [
+        "--steps",
+        str(int(steps)),
+        "--sample-delay",
+        f"{float(sample_delay):.4f}",
+        "--step-delay",
+        f"{float(step_delay):.4f}",
+    ]
+    if float(hold_after) > 0.0:
+        parent_args.extend(["--hold-after", f"{float(hold_after):.3f}"])
+    if synthetic:
+        parent_args.extend(["--synthetic", "--start-step", "1", "--sample-every", str(int(sample_every)), "--lr", "1e-4"])
+        if checkpoint_at:
+            parent_args.extend(["--checkpoint-at", ",".join(str(int(st)) for st in checkpoint_at)])
+    else:
+        if parent_source is None:
+            raise UnetAppError("parent_source is required when synthetic=False")
+        parent_args.extend(["--source-dir", str(Path(parent_source).resolve())])
+
+    ctl.start_finetune(script=rel_script, run_id=parent_id, extra_args=parent_args)
+    started_ids.append(parent_id)
+
+    if fork_id is not None and (synthetic or fork_source is not None):
+        fork_args: list[str] = [
+            "--steps",
+            str(int(steps)),
+            "--sample-delay",
+            f"{float(sample_delay):.4f}",
+            "--step-delay",
+            f"{float(step_delay):.4f}",
+        ]
+        if synthetic:
+            fork_args.extend(
+                [
+                    "--synthetic",
+                    "--is-fork",
+                    "--start-step",
+                    str(int(fork_step) + 1),
+                    "--sample-every",
+                    str(int(sample_every)),
+                    "--lr",
+                    "1e-3",
+                ]
+            )
+        else:
+            assert fork_source is not None
+            fork_args.extend(["--source-dir", str(Path(fork_source).resolve())])
+        ctl.start_finetune(script=rel_script, run_id=fork_id, extra_args=fork_args)
+        started_ids.append(fork_id)
+
+    runs = ctl.wait_for_completion(started_ids, timeout=timeout, poll_s=0.2) if wait else ctl.list_runs()
+    result: dict[str, Any] = {"run_ids": started_ids, "runs": runs}
+    if wait:
+        p_steps = ctl.catalog_sample(f"run:{parent_id}/sample_128/steps").get("slice", {}).get("values") or []
+        result["parent_sample_steps"] = [int(round(float(v))) for v in p_steps]
+        if fork_id in started_ids:
+            f_steps = ctl.catalog_sample(f"run:{fork_id}/sample_128/steps").get("slice", {}).get("values") or []
+            result["fork_sample_steps"] = [int(round(float(v))) for v in f_steps]
+    return result
 
 
 def open_unet_blueprint(
@@ -306,6 +480,193 @@ def capture_png(api_file: str | Path, out_path: str | Path, *, timeout: float = 
     tmp.write_bytes(body)
     os.replace(tmp, target)
     return target
+
+
+def _find_program_panel(client: CommandClient, program_id: str) -> str | None:
+    """Resolve the panel ID hosting ``program_id`` from the open blueprint or known views."""
+    try:
+        bp_info = client.call("blueprint.get")
+    except (CommandError, KeyError, NotImplementedError):
+        bp_info = {}
+    bp_json = bp_info.get("json") if isinstance(bp_info, dict) else None
+    if isinstance(bp_json, dict):
+        for prog in bp_json.get("program", []):
+            if isinstance(prog, dict) and prog.get("id") == program_id and prog.get("panel"):
+                return str(prog["panel"])
+    for view_name, spec in INSTRUMENT_VIEWS.items():
+        if spec.get("ui_program_id") == program_id or spec.get("program_id") == program_id:
+            return view_name
+    return None
+
+
+def _tensor_has_nonfinite(values: Any) -> bool:
+    if not isinstance(values, list):
+        return False
+    for val in values:
+        if val is None or isinstance(val, str):
+            return True
+        if isinstance(val, (int, float)) and not math.isfinite(float(val)):
+            return True
+    return False
+
+
+def _finetune_state_settled(client: CommandClient, panel_id: str) -> bool:
+    """Return True once the Fine-Tune panel has settled ``fork_loss_start`` and sample indices."""
+    try:
+        pd = client.call("panel.data", panel=panel_id)
+    except (CommandError, KeyError, NotImplementedError):
+        return True
+    data = pd.get("data") if isinstance(pd, dict) else None
+    if not isinstance(data, dict):
+        return True
+
+    ui_piece = data.get("ui_piece")
+    if isinstance(ui_piece, dict):
+        if ui_piece.get("state") == "refused" or ui_piece.get("error"):
+            raise UnetAppError(f"UI piece on panel {panel_id!r} failed: {ui_piece!r}")
+        if ui_piece.get("state") != "ready":
+            return False
+
+    try:
+        state_resp = client.call("state.get")
+    except (CommandError, KeyError, NotImplementedError):
+        state_resp = {}
+    states = {
+        str(item["id"]): item.get("value")
+        for item in (state_resp.get("states") or [])
+        if isinstance(item, dict) and "id" in item
+    }
+
+    tensors = data.get("tensors") if isinstance(data.get("tensors"), dict) else {}
+    series = data.get("series") if isinstance(data.get("series"), dict) else {}
+
+    fork_tensor = tensors.get("fork_loss")
+    if isinstance(fork_tensor, dict):
+        vals = fork_tensor.get("values")
+        if _tensor_has_nonfinite(vals):
+            return False
+        if isinstance(vals, list) and len(vals) == 0 and int(states.get("fork_loss_start") or 0) > 0:
+            return False
+
+    fork_series = series.get("fork_loss")
+    if isinstance(fork_series, dict):
+        xs = fork_series.get("x")
+        if isinstance(xs, list) and xs and isinstance(xs[0], (int, float)) and float(xs[0]) >= 1.0:
+            return False
+
+    if "selected_step" in states:
+        sel_step = int(states["selected_step"])
+        p_steps_raw = (tensors.get("parent_sample_steps") or {}).get("values") if isinstance(tensors.get("parent_sample_steps"), dict) else None
+        if isinstance(p_steps_raw, list) and p_steps_raw and "parent_sample_idx" in states:
+            p_steps = [int(round(float(v))) for v in p_steps_raw if isinstance(v, (int, float)) and math.isfinite(float(v))]
+            if p_steps:
+                want_p = -1 if sel_step < 0 else _nearest_step_index(p_steps, sel_step)
+                if int(states["parent_sample_idx"]) != want_p:
+                    return False
+
+        f_steps_raw = (tensors.get("fork_sample_steps") or {}).get("values") if isinstance(tensors.get("fork_sample_steps"), dict) else None
+        if isinstance(f_steps_raw, list) and f_steps_raw and "fork_sample_idx" in states:
+            f_steps = [int(round(float(v))) for v in f_steps_raw if isinstance(v, (int, float)) and math.isfinite(float(v))]
+            if f_steps:
+                if sel_step < 0:
+                    want_f = -1
+                elif sel_step >= f_steps[0]:
+                    want_f = _nearest_step_index(f_steps, sel_step)
+                else:
+                    want_f = 0
+                if int(states["fork_sample_idx"]) != want_f:
+                    return False
+
+    return True
+
+
+def wait_for_ui_frames(
+    client: CommandClient,
+    program_id: str = "finetune_stage",
+    min_frames: int = 3,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Wait until a UI piece program renders at least ``min_frames`` settled frames.
+
+    Polls ``program.status`` for ``ui.frames`` / ``ui.error`` when reported by the host,
+    and otherwise verifies UI piece readiness via ``panel.data`` and advances live frames
+    through ``capture.frame`` until state writes (such as ``fork_loss_start`` and sample
+    indices) have settled.
+    """
+    need = max(1, int(min_frames))
+    deadline = time.monotonic() + float(timeout)
+    baseline_frames: int | None = None
+    captured_frames = 0
+    last_entry: dict[str, Any] | None = None
+    panel_id: str | None = None
+    panel_resolved = False
+
+    while True:
+        status = client.call("program.status")
+        entry: dict[str, Any] | None = None
+        for item in status.get("programs", []):
+            if isinstance(item, dict) and item.get("id") == program_id:
+                entry = item
+                break
+        last_entry = entry
+
+        ui_status = entry.get("ui") if isinstance(entry, dict) else None
+        if isinstance(ui_status, dict):
+            if ui_status.get("error"):
+                raise UnetAppError(f"{program_id} ui error: {ui_status['error']}")
+            frames = int(ui_status.get("frames") or 0)
+            if baseline_frames is None:
+                baseline_frames = frames
+            target_frames = max(need, baseline_frames + need)
+            if frames >= target_frames:
+                if not panel_resolved:
+                    panel_id = _find_program_panel(client, program_id)
+                    panel_resolved = True
+                if panel_id != "finetune" or _finetune_state_settled(client, panel_id):
+                    return entry
+            if time.monotonic() >= deadline:
+                raise UnetAppError(
+                    f"Timed out waiting for {program_id} ui frames >= {target_frames}: {last_entry!r}"
+                )
+            time.sleep(0.02)
+            continue
+
+        if isinstance(entry, dict):
+            err = entry.get("error")
+            if isinstance(err, dict) and err.get("code") != "piece.bad_manifest":
+                raise UnetAppError(f"{program_id} program error: {err}")
+
+        if not panel_resolved:
+            panel_id = _find_program_panel(client, program_id)
+            panel_resolved = True
+
+        if panel_id is not None:
+            pd = client.call("panel.data", panel=panel_id)
+            data = pd.get("data") if isinstance(pd, dict) else None
+            ui_piece = data.get("ui_piece") if isinstance(data, dict) else None
+            if isinstance(ui_piece, dict):
+                if ui_piece.get("state") == "refused" or ui_piece.get("error"):
+                    raise UnetAppError(f"{program_id} ui error: {ui_piece!r}")
+                if ui_piece.get("state") != "ready":
+                    if time.monotonic() >= deadline:
+                        raise UnetAppError(f"Timed out waiting for {program_id} ui ready: {ui_piece!r}")
+                    time.sleep(0.02)
+                    continue
+
+        client.call("capture.frame")
+        captured_frames += 1
+
+        if captured_frames >= need:
+            if panel_id != "finetune" or _finetune_state_settled(client, panel_id):
+                return {
+                    **(entry if isinstance(entry, dict) else {"id": program_id}),
+                    "ui": {"frames": captured_frames, "error": None},
+                }
+
+        if time.monotonic() >= deadline:
+            raise UnetAppError(
+                f"Timed out waiting for {program_id} to settle after {captured_frames} UI frames: {last_entry!r}"
+            )
 
 
 def wait_for_draw_running(
@@ -468,6 +829,9 @@ def main(argv: Sequence[str] | None = None) -> None:
         default=None,
         help="Optional continuous word focus -1.0..6.0 for word_attribution view",
     )
+    parser.add_argument("--parent-id", type=str, default=DEFAULT_PARENT_ID, help="Parent run ID for finetune view")
+    parser.add_argument("--fork-id", type=str, default=DEFAULT_FORK_ID, help="Fork run ID for finetune view")
+    parser.add_argument("--step", type=int, default=None, help="Optional selected_step for finetune view")
     parser.add_argument("--out", type=Path, default=None, help="Optional PNG path to capture after loading")
     args = parser.parse_args(argv)
 
@@ -498,11 +862,30 @@ def main(argv: Sequence[str] | None = None) -> None:
                     bp_text = bp_path.read_text(encoding="utf-8")
                     bp_path.write_text(render_blueprint_with_hashes(bp_text, hashes), encoding="utf-8")
 
-        load_instrument(session.client, view=args.view, piece_hashes=hashes)
+        load_instrument(
+            session.client,
+            view=args.view,
+            piece_hashes=hashes,
+            parent_id=args.parent_id,
+            fork_id=args.fork_id,
+        )
+        state_changed = False
         if args.pin_slab is not None:
             session.client.call("state.set", id="selected_slab", value=int(args.pin_slab))
+            state_changed = True
         if args.focus_word is not None:
             session.client.call("state.set", id="focus_word", value=float(args.focus_word))
+            state_changed = True
+        if args.step is not None:
+            if args.view == "finetune":
+                set_finetune_step(session.client, int(args.step))
+            else:
+                session.client.call("state.set", id="selected_step", value=int(args.step))
+                state_changed = True
+
+        ui_prog = str(INSTRUMENT_VIEWS[args.view]["ui_program_id"])
+        if state_changed or (args.out is not None and args.view != "finetune"):
+            wait_for_ui_frames(session.client, program_id=ui_prog, min_frames=3)
 
         summary: dict[str, Any] = {"hashes": hashes}
         if args.check:
@@ -516,7 +899,6 @@ def main(argv: Sequence[str] | None = None) -> None:
                 "overlapping_text": report.get("overlapping_text"),
             }
         if args.out is not None:
-            time.sleep(0.3)
             captured = session.capture(args.out)
             summary["capture"] = str(captured)
         print(json.dumps(summary, indent=2), flush=True)

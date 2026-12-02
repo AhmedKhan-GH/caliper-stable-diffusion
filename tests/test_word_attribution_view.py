@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import time
 import tomllib
 
@@ -57,9 +58,11 @@ def _find_caliper_bin() -> Path | None:
         candidate = Path(env_bin)
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
-    sibling = PIECES_DIR.parent.parent / "m16-app" / "cmake-build-release" / "caliper"
-    if sibling.is_file() and os.access(sibling, os.X_OK):
-        return sibling
+    found = shutil.which("caliper")
+    if found:
+        candidate = Path(found)
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
     return None
 
 
