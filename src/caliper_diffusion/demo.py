@@ -485,7 +485,7 @@ def _run_synthetic_stream_producer(
     link_file: Path,
     step_delay: float = 0.045,
     wait_viewer: float = 30.0,
-    hold_seconds: float = 60.0,
+    hold_seconds: float = 120.0,
 ) -> int:
     """Publish 51 synthetic U-Net + DAAM evaluations over LiveDiffusionStream and hold until stopped."""
     rng = np.random.default_rng(42)
@@ -556,7 +556,7 @@ def _start_live_producer(
             "--wait-viewer",
             "45",
             "--hold-seconds",
-            "90",
+            "180",
             "--no-export",
         ]
         if accept_license:
@@ -596,6 +596,26 @@ def _finish_live_producer(
         raise DemoError(f"Live producer exited with non-zero code {rc}.\n{tail}")
 
 
+def _tail_run_logs(ctl: HostedFinetuneController, run_id: str, *, lines: int = 25) -> str:
+    """Fetch recent logs for a managed run without masking an active failure."""
+    try:
+        return "\n".join(ctl.run_logs(run_id, lines=lines))
+    except Exception:
+        return ""
+
+
+def _stop_runs_best_effort(
+    ctl: HostedFinetuneController,
+    run_ids: Sequence[str] = (DEFAULT_PARENT_ID, DEFAULT_FORK_ID),
+) -> None:
+    """Best-effort stop of managed fine-tune runs on failure, timeout, or cancellation."""
+    for rid in dict.fromkeys(str(r) for r in run_ids):
+        try:
+            ctl.stop_run(rid, kill_after_s=5.0)
+        except Exception:
+            pass
+
+
 def _wait_for_runs_while_recording(
     ctl: HostedFinetuneController,
     session: CaliperAppSession,
@@ -610,37 +630,41 @@ def _wait_for_runs_while_recording(
     targets = [str(rid) for rid in run_ids]
     deadline = time.monotonic() + float(timeout)
     last_capture = 0.0
-    while True:
-        runs = ctl.list_runs()
-        pending: list[str] = []
-        for rid in targets:
-            entry = runs.get(rid)
-            if entry is None:
+    try:
+        while True:
+            runs = ctl.list_runs()
+            pending: list[str] = []
+            for rid in targets:
+                entry = runs.get(rid)
+                if entry is None:
+                    pending.append(rid)
+                    continue
+                state = str(entry.get("state") or "")
+                if state == "failed":
+                    tail = _tail_run_logs(ctl, rid)
+                    raise DemoError(f"Fine-tune run {rid} failed: {entry.get('error')}\n{tail}")
+                if state in _FINISHED_RUN_STATES:
+                    exit_code = entry.get("exit_code")
+                    if exit_code not in (0, None):
+                        tail = _tail_run_logs(ctl, rid)
+                        raise DemoError(f"Fine-tune run {rid} exited with code {exit_code}.\n{tail}")
+                    continue
                 pending.append(rid)
-                continue
-            state = str(entry.get("state") or "")
-            if state == "failed":
-                tail = "\n".join(ctl.run_logs(rid, lines=25))
-                raise DemoError(f"Fine-tune run {rid} failed: {entry.get('error')}\n{tail}")
-            if state in _FINISHED_RUN_STATES:
-                exit_code = entry.get("exit_code")
-                if exit_code not in (0, None):
-                    tail = "\n".join(ctl.run_logs(rid, lines=25))
-                    raise DemoError(f"Fine-tune run {rid} exited with code {exit_code}.\n{tail}")
-                continue
-            pending.append(rid)
 
-        now = time.monotonic()
-        if now - last_capture >= poll_interval:
-            recorder.capture(session, phase=phase)
-            last_capture = time.monotonic()
+            now = time.monotonic()
+            if now - last_capture >= poll_interval:
+                recorder.capture(session, phase=phase)
+                last_capture = time.monotonic()
 
-        if not pending:
-            return {rid: runs[rid] for rid in targets}
-        if time.monotonic() >= deadline:
-            states = {rid: (runs.get(rid) or {}).get("state") for rid in pending}
-            raise DemoError(f"Timed out waiting for fine-tune runs to complete: {states}")
-        time.sleep(min(0.05, poll_interval))
+            if not pending:
+                return {rid: runs[rid] for rid in targets}
+            if time.monotonic() >= deadline:
+                states = {rid: (runs.get(rid) or {}).get("state") for rid in pending}
+                raise DemoError(f"Timed out waiting for fine-tune runs to complete: {states}")
+            time.sleep(min(0.05, poll_interval))
+    except BaseException:
+        _stop_runs_best_effort(ctl, (*targets, DEFAULT_PARENT_ID, DEFAULT_FORK_ID))
+        raise
 
 
 def _run_hosted_finetune_while_recording(
@@ -658,7 +682,7 @@ def _run_hosted_finetune_while_recording(
     poll_interval: float = 0.25,
     timeout: float = 3600.0,
 ) -> dict[str, Any]:
-    """Start hosted MPS LoRA fine-tune, fork live at ``fork_step``, and record until completion."""
+    """Start hosted MPS LoRA fine-tune, fork at ``fork_step``, and record until completion."""
     ws = workspace_dir.resolve()
     try:
         rel_script = FINETUNE_SCRIPT_PATH.resolve().relative_to(ws).as_posix()
@@ -668,83 +692,108 @@ def _run_hosted_finetune_while_recording(
         shutil.copyfile(FINETUNE_SCRIPT_PATH, dst)
         rel_script = "scripts/finetune.py"
 
-    ctl.start_finetune(
-        script=rel_script,
-        run_id=DEFAULT_PARENT_ID,
-        data_dir=noaa_dir.resolve(),
-        steps=int(steps),
-        sample_every=int(sample_every),
-        accept_license=bool(accept_license),
-    )
+    try:
+        ctl.start_finetune(
+            script=rel_script,
+            run_id=DEFAULT_PARENT_ID,
+            data_dir=noaa_dir.resolve(),
+            steps=int(steps),
+            sample_every=int(sample_every),
+            accept_license=bool(accept_license),
+        )
 
-    deadline = time.monotonic() + float(timeout)
-    forked = False
-    fork_trigger_step: int | None = None
-    last_capture = 0.0
+        deadline = time.monotonic() + float(timeout)
+        forked = False
+        fork_trigger_step: int | None = None
+        last_capture = 0.0
 
-    while True:
-        runs = ctl.list_runs()
-        parent = runs.get(DEFAULT_PARENT_ID)
-        fork = runs.get(DEFAULT_FORK_ID)
+        while True:
+            runs = ctl.list_runs()
+            parent = runs.get(DEFAULT_PARENT_ID)
+            fork = runs.get(DEFAULT_FORK_ID)
 
-        if parent is not None:
-            p_state = str(parent.get("state") or "")
-            if p_state == "failed":
-                tail = "\n".join(ctl.run_logs(DEFAULT_PARENT_ID, lines=25))
-                raise DemoError(f"Hosted run {DEFAULT_PARENT_ID} failed: {parent.get('error')}\n{tail}")
-            if not forked:
-                step_val = parent.get("step")
-                if step_val is None and p_state in ("running", "paused"):
-                    try:
-                        step_val = ctl.run_state(DEFAULT_PARENT_ID).get("step")
-                    except CommandError:
-                        step_val = None
-                if isinstance(step_val, int) and step_val >= int(fork_step):
-                    ctl.fork_finetune(
-                        DEFAULT_PARENT_ID,
-                        fork_id=DEFAULT_FORK_ID,
-                        step=None,
-                        params={"lr": float(fork_lr)},
-                    )
-                    forked = True
-                    fork_trigger_step = step_val
-                elif p_state in _FINISHED_RUN_STATES:
-                    tail = "\n".join(ctl.run_logs(DEFAULT_PARENT_ID, lines=25))
-                    raise DemoError(
-                        f"Hosted run {DEFAULT_PARENT_ID} finished at step {step_val} before reaching fork step {fork_step}.\n{tail}"
-                    )
-
-        if fork is not None:
-            f_state = str(fork.get("state") or "")
-            if f_state == "failed":
-                tail = "\n".join(ctl.run_logs(DEFAULT_FORK_ID, lines=25))
-                raise DemoError(f"Hosted run {DEFAULT_FORK_ID} failed: {fork.get('error')}\n{tail}")
-
-        now = time.monotonic()
-        if now - last_capture >= poll_interval:
-            recorder.capture(session, phase="finetune_live")
-            last_capture = time.monotonic()
-
-        if forked and parent is not None and fork is not None:
-            p_done = str(parent.get("state") or "") in _FINISHED_RUN_STATES
-            f_done = str(fork.get("state") or "") in _FINISHED_RUN_STATES
-            if p_done and f_done:
-                for rid, entry in ((DEFAULT_PARENT_ID, parent), (DEFAULT_FORK_ID, fork)):
-                    exit_code = entry.get("exit_code")
+            if parent is not None:
+                p_state = str(parent.get("state") or "")
+                if p_state == "failed":
+                    tail = _tail_run_logs(ctl, DEFAULT_PARENT_ID)
+                    raise DemoError(f"Hosted run {DEFAULT_PARENT_ID} failed: {parent.get('error')}\n{tail}")
+                if p_state in _FINISHED_RUN_STATES:
+                    exit_code = parent.get("exit_code")
                     if exit_code not in (0, None):
-                        tail = "\n".join(ctl.run_logs(rid, lines=25))
-                        raise DemoError(f"Hosted run {rid} exited with code {exit_code}.\n{tail}")
-                return {
-                    "fork_trigger_step": fork_trigger_step,
-                    "runs": {DEFAULT_PARENT_ID: parent, DEFAULT_FORK_ID: fork},
-                    "checkpoints": inspect_run_checkpoints(ws / "runs", (DEFAULT_PARENT_ID, DEFAULT_FORK_ID)),
-                }
+                        tail = _tail_run_logs(ctl, DEFAULT_PARENT_ID)
+                        raise DemoError(f"Hosted run {DEFAULT_PARENT_ID} exited with code {exit_code}.\n{tail}")
+                if not forked:
+                    step_val = parent.get("step")
+                    if step_val is None and p_state in ("running", "paused"):
+                        try:
+                            step_val = ctl.run_state(DEFAULT_PARENT_ID).get("step")
+                        except CommandError:
+                            step_val = None
+                    step_reached = (
+                        isinstance(step_val, int)
+                        and not isinstance(step_val, bool)
+                        and step_val >= int(fork_step)
+                    )
+                    if p_state in _FINISHED_RUN_STATES and not step_reached:
+                        tail = _tail_run_logs(ctl, DEFAULT_PARENT_ID)
+                        raise DemoError(
+                            f"Hosted run {DEFAULT_PARENT_ID} finished at step {step_val} before reaching fork step {fork_step}.\n{tail}"
+                        )
+                    if step_reached:
+                        try:
+                            ctl.fork_finetune(
+                                DEFAULT_PARENT_ID,
+                                fork_id=DEFAULT_FORK_ID,
+                                step=int(fork_step),
+                                params={"lr": float(fork_lr)},
+                            )
+                        except (CommandError, HostedFinetuneError) as exc:
+                            tail = _tail_run_logs(ctl, DEFAULT_PARENT_ID)
+                            raise DemoError(
+                                f"Failed to fork hosted run {DEFAULT_PARENT_ID} at step {fork_step}: {exc}\n{tail}"
+                            ) from exc
+                        forked = True
+                        fork_trigger_step = step_val
 
-        if time.monotonic() >= deadline:
-            raise DemoError(
-                f"Timed out waiting for hosted fine-tune and fork runs (forked={forked})."
-            )
-        time.sleep(min(0.1, poll_interval))
+            if fork is not None:
+                f_state = str(fork.get("state") or "")
+                if f_state == "failed":
+                    tail = _tail_run_logs(ctl, DEFAULT_FORK_ID)
+                    raise DemoError(f"Hosted run {DEFAULT_FORK_ID} failed: {fork.get('error')}\n{tail}")
+                if f_state in _FINISHED_RUN_STATES:
+                    f_exit_code = fork.get("exit_code")
+                    if f_exit_code not in (0, None):
+                        tail = _tail_run_logs(ctl, DEFAULT_FORK_ID)
+                        raise DemoError(f"Hosted run {DEFAULT_FORK_ID} exited with code {f_exit_code}.\n{tail}")
+
+            now = time.monotonic()
+            if now - last_capture >= poll_interval:
+                recorder.capture(session, phase="finetune_live")
+                last_capture = time.monotonic()
+
+            if forked and parent is not None and fork is not None:
+                p_done = str(parent.get("state") or "") in _FINISHED_RUN_STATES
+                f_done = str(fork.get("state") or "") in _FINISHED_RUN_STATES
+                if p_done and f_done:
+                    for rid, entry in ((DEFAULT_PARENT_ID, parent), (DEFAULT_FORK_ID, fork)):
+                        exit_code = entry.get("exit_code")
+                        if exit_code not in (0, None):
+                            tail = _tail_run_logs(ctl, rid)
+                            raise DemoError(f"Hosted run {rid} exited with code {exit_code}.\n{tail}")
+                    return {
+                        "fork_trigger_step": fork_trigger_step,
+                        "runs": {DEFAULT_PARENT_ID: parent, DEFAULT_FORK_ID: fork},
+                        "checkpoints": inspect_run_checkpoints(ws / "runs", (DEFAULT_PARENT_ID, DEFAULT_FORK_ID)),
+                    }
+
+            if time.monotonic() >= deadline:
+                raise DemoError(
+                    f"Timed out waiting for hosted fine-tune and fork runs (forked={forked})."
+                )
+            time.sleep(min(0.1, poll_interval))
+    except BaseException:
+        _stop_runs_best_effort(ctl, (DEFAULT_PARENT_ID, DEFAULT_FORK_ID))
+        raise
 
 
 def run_demo(
@@ -783,14 +832,23 @@ def run_demo(
         finetune_mode = "synthetic"
     elif finetune_replay_dir is not None:
         finetune_mode = "replay"
+    else:
+        finetune_mode = "hosted"
+
+    if finetune_mode in ("hosted", "synthetic") and not (0 < int(fork_step) < int(finetune_steps)):
+        raise DemoError(
+            f"Invalid fine-tune step bounds: expected 0 < fork_step < finetune_steps "
+            f"(got fork_step={fork_step}, finetune_steps={finetune_steps})."
+        )
+
+    if finetune_mode == "replay":
         replay_root = Path(finetune_replay_dir).resolve()
         replay_parent_dir = replay_root / DEFAULT_PARENT_ID
         replay_fork_dir = replay_root / DEFAULT_FORK_ID
         parent_meta = load_recorded_run(replay_parent_dir)
         fork_meta = load_recorded_run(replay_fork_dir)
         replay_steps = max(int(parent_meta["last_step"]), int(fork_meta["last_step"]))
-    else:
-        finetune_mode = "hosted"
+    elif finetune_mode == "hosted":
         resolved_noaa = _resolve_noaa_dir(Path(noaa_dir) if noaa_dir is not None else None)
         if resolved_noaa is None:
             raise DemoError(

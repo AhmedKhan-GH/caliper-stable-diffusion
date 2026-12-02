@@ -15,12 +15,19 @@ import pytest
 from caliper_diffusion import demo
 from caliper_diffusion.app import PACKAGE_ROOT
 from caliper_diffusion.demo import (
+    DEFAULT_FORK_ID,
+    DEFAULT_PARENT_ID,
     DEMO_SCREENSHOTS,
+    CommandError,
     DemoError,
+    HostedFinetuneError,
     RealSpeedRecorder,
+    _run_hosted_finetune_while_recording,
     _select_prefork_step,
+    _wait_for_runs_while_recording,
     parse_window_size,
     resolve_caliper_bin,
+    run_demo,
 )
 
 
@@ -125,6 +132,268 @@ def test_demo_main_rejects_missing_noaa_or_replay_before_launch(tmp_path: Path, 
         ]
     )
     assert rc2 == 1
+
+
+@pytest.mark.parametrize(
+    ("synthetic", "fork_step", "finetune_steps"),
+    [
+        (True, 0, 200),
+        (True, -5, 200),
+        (True, 200, 200),
+        (True, 250, 200),
+        (False, 0, 200),
+        (False, 200, 200),
+        (False, 250, 200),
+    ],
+)
+def test_run_demo_rejects_invalid_fork_step_bounds(
+    tmp_path: Path,
+    synthetic: bool,
+    fork_step: int,
+    finetune_steps: int,
+) -> None:
+    fake_bin = tmp_path / "caliper"
+    fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+
+    with pytest.raises(DemoError, match="fork_step"):
+        run_demo(
+            output_dir=tmp_path / "out",
+            caliper_bin=fake_bin,
+            synthetic=synthetic,
+            finetune_steps=finetune_steps,
+            fork_step=fork_step,
+            no_video=True,
+        )
+
+
+class _StubRecorder:
+    def __init__(self) -> None:
+        self.phases: list[str] = []
+
+    def capture(self, _session: object, *, phase: str) -> None:
+        self.phases.append(phase)
+
+
+class _StubHostedController:
+    def __init__(
+        self,
+        polls: list[dict[str, dict[str, object]]],
+        *,
+        fork_error: Exception | None = None,
+        stop_error_on: set[str] | None = None,
+    ) -> None:
+        self._polls = list(polls)
+        self._fork_error = fork_error
+        self._stop_error_on = set(stop_error_on or ())
+        self.started: list[dict[str, object]] = []
+        self.fork_calls: list[dict[str, object]] = []
+        self.stop_calls: list[tuple[str, float]] = []
+
+    def start_finetune(self, **kwargs: object) -> dict[str, object]:
+        self.started.append(kwargs)
+        return {"run_id": kwargs.get("run_id")}
+
+    def list_runs(self) -> dict[str, dict[str, object]]:
+        if len(self._polls) > 1:
+            return self._polls.pop(0)
+        return self._polls[0]
+
+    def run_state(self, run_id: str) -> dict[str, object]:
+        return {"run_id": run_id}
+
+    def run_logs(self, run_id: str, *, lines: int = 25) -> list[str]:
+        return [f"{run_id}: log line"]
+
+    def fork_finetune(
+        self,
+        parent_id: str,
+        *,
+        fork_id: str,
+        step: int | None,
+        params: dict[str, object],
+    ) -> dict[str, object]:
+        self.fork_calls.append(
+            {
+                "parent_id": parent_id,
+                "fork_id": fork_id,
+                "step": step,
+                "params": params,
+            }
+        )
+        if self._fork_error is not None:
+            raise self._fork_error
+        return {"run_id": fork_id}
+
+    def stop_run(self, run_id: str, *, kill_after_s: float = 10.0) -> dict[str, object]:
+        self.stop_calls.append((run_id, kill_after_s))
+        if run_id in self._stop_error_on:
+            raise HostedFinetuneError(f"stop failed for {run_id}")
+        return {"run_id": run_id, "stopped": True}
+
+
+def test_hosted_finetune_forks_from_kept_checkpoint_step(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ws = tmp_path / "workspace"
+    noaa = tmp_path / "noaa"
+    noaa.mkdir()
+    monkeypatch.setattr(
+        demo,
+        "inspect_run_checkpoints",
+        lambda _runs_dir, run_ids: {rid: {"count": 1} for rid in run_ids},
+    )
+
+    ctl = _StubHostedController(
+        polls=[
+            {DEFAULT_PARENT_ID: {"state": "running", "step": 50}},
+            {DEFAULT_PARENT_ID: {"state": "running", "step": 105}},
+            {
+                DEFAULT_PARENT_ID: {"state": "completed", "step": 200, "exit_code": 0},
+                DEFAULT_FORK_ID: {"state": "completed", "step": 200, "exit_code": 0},
+            },
+        ]
+    )
+    recorder = _StubRecorder()
+
+    result = _run_hosted_finetune_while_recording(
+        ctl,  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        recorder,  # type: ignore[arg-type]
+        workspace_dir=ws,
+        noaa_dir=noaa,
+        steps=200,
+        fork_step=100,
+        fork_lr=1e-3,
+        sample_every=50,
+        accept_license=True,
+        poll_interval=0.005,
+        timeout=5.0,
+    )
+
+    assert ctl.fork_calls == [
+        {
+            "parent_id": DEFAULT_PARENT_ID,
+            "fork_id": DEFAULT_FORK_ID,
+            "step": 100,
+            "params": {"lr": 1e-3},
+        }
+    ]
+    assert result["fork_trigger_step"] == 105
+    assert ctl.stop_calls == []
+
+
+def test_hosted_finetune_stops_runs_on_fork_error_and_early_exit(tmp_path: Path) -> None:
+    ws = tmp_path / "workspace"
+    noaa = tmp_path / "noaa"
+    noaa.mkdir()
+
+    ctl_fork_err = _StubHostedController(
+        polls=[{DEFAULT_PARENT_ID: {"state": "running", "step": 100}}],
+        fork_error=CommandError("run.fork", "run.not_ready", "not ready"),
+        stop_error_on={DEFAULT_PARENT_ID},
+    )
+    with pytest.raises(DemoError, match="Failed to fork hosted run"):
+        _run_hosted_finetune_while_recording(
+            ctl_fork_err,  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            _StubRecorder(),  # type: ignore[arg-type]
+            workspace_dir=ws,
+            noaa_dir=noaa,
+            steps=200,
+            fork_step=100,
+            fork_lr=1e-3,
+            sample_every=50,
+            accept_license=True,
+            poll_interval=0.005,
+            timeout=5.0,
+        )
+    assert ctl_fork_err.fork_calls[0]["step"] == 100
+    assert ctl_fork_err.stop_calls == [(DEFAULT_PARENT_ID, 5.0), (DEFAULT_FORK_ID, 5.0)]
+
+    ctl_nonzero = _StubHostedController(
+        polls=[{DEFAULT_PARENT_ID: {"state": "exited", "step": 120, "exit_code": 2}}],
+    )
+    with pytest.raises(DemoError, match="exited with code 2"):
+        _run_hosted_finetune_while_recording(
+            ctl_nonzero,  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            _StubRecorder(),  # type: ignore[arg-type]
+            workspace_dir=ws,
+            noaa_dir=noaa,
+            steps=200,
+            fork_step=100,
+            fork_lr=1e-3,
+            sample_every=50,
+            accept_license=True,
+            poll_interval=0.005,
+            timeout=5.0,
+        )
+    assert ctl_nonzero.fork_calls == []
+    assert ctl_nonzero.stop_calls == [(DEFAULT_PARENT_ID, 5.0), (DEFAULT_FORK_ID, 5.0)]
+
+    ctl_early = _StubHostedController(
+        polls=[{DEFAULT_PARENT_ID: {"state": "completed", "step": 50, "exit_code": 0}}],
+    )
+    with pytest.raises(DemoError, match="before reaching fork step 100"):
+        _run_hosted_finetune_while_recording(
+            ctl_early,  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            _StubRecorder(),  # type: ignore[arg-type]
+            workspace_dir=ws,
+            noaa_dir=noaa,
+            steps=200,
+            fork_step=100,
+            fork_lr=1e-3,
+            sample_every=50,
+            accept_license=True,
+            poll_interval=0.005,
+            timeout=5.0,
+        )
+    assert ctl_early.fork_calls == []
+    assert ctl_early.stop_calls == [(DEFAULT_PARENT_ID, 5.0), (DEFAULT_FORK_ID, 5.0)]
+
+
+def test_hosted_finetune_and_wait_stop_runs_on_timeout(tmp_path: Path) -> None:
+    ws = tmp_path / "workspace"
+    noaa = tmp_path / "noaa"
+    noaa.mkdir()
+
+    ctl_timeout = _StubHostedController(
+        polls=[{DEFAULT_PARENT_ID: {"state": "running", "step": 10}}],
+    )
+    with pytest.raises(DemoError, match="Timed out waiting for hosted fine-tune"):
+        _run_hosted_finetune_while_recording(
+            ctl_timeout,  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            _StubRecorder(),  # type: ignore[arg-type]
+            workspace_dir=ws,
+            noaa_dir=noaa,
+            steps=200,
+            fork_step=100,
+            fork_lr=1e-3,
+            sample_every=50,
+            accept_license=True,
+            poll_interval=0.005,
+            timeout=0.02,
+        )
+    assert ctl_timeout.stop_calls == [(DEFAULT_PARENT_ID, 5.0), (DEFAULT_FORK_ID, 5.0)]
+
+    ctl_wait_timeout = _StubHostedController(
+        polls=[{DEFAULT_PARENT_ID: {"state": "running"}}],
+    )
+    with pytest.raises(DemoError, match="Timed out waiting for fine-tune runs"):
+        _wait_for_runs_while_recording(
+            ctl_wait_timeout,  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            _StubRecorder(),  # type: ignore[arg-type]
+            (DEFAULT_PARENT_ID, DEFAULT_FORK_ID),
+            phase="finetune_live",
+            poll_interval=0.005,
+            timeout=0.02,
+        )
+    assert ctl_wait_timeout.stop_calls == [(DEFAULT_PARENT_ID, 5.0), (DEFAULT_FORK_ID, 5.0)]
 
 
 def test_demo_main_synthetic_end_to_end_hidden_caliper(tmp_path: Path) -> None:
