@@ -1,8 +1,8 @@
 # Caliper Stable Diffusion
 
 This demo runs one 50-step Stable Diffusion 1.5 generation on Apple Silicon and records 51 U-Net evaluations.
-It captures 18 U-Net activation slabs, clean-image `x0` previews, and cross-attention maps for Caliper App and a local web viewer.
-The repository also provides DAAM word attribution and a forked LoRA fine-tune script.
+It streams 18 U-Net activation slabs, clean-image `x0` previews, and DAAM attribution maps into Caliper App.
+The repository also provides three Caliper App instruments, a LoRA fine-tune script, an unattended demo command, and a local web viewer.
 
 ## Requirements
 
@@ -16,7 +16,7 @@ The download needs no Hugging Face account or token.
 The demo code uses the `Apache-2.0` license in `LICENSE`.
 The Stable Diffusion 1.5 weights use the [CreativeML OpenRAIL-M](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/blob/main/LICENSE) license.
 You accept the model license when you install the demo through Demo Manager.
-Standalone checkouts require license acceptance before the first-run download.
+Standalone checkouts require license acceptance before the first download.
 
 ## Demo Manager Installation
 
@@ -37,8 +37,8 @@ caliper demo remove stable-diffusion
 The `install` command clones the repository and sets up the virtual environment.
 Pass `--accept-license` to accept `CreativeML OpenRAIL-M` without an interactive prompt.
 The `list` command shows the install status and disk usage.
-The `update` command moves the demo to the commit that your installed Caliper version pins.
-The `remove` command deletes the repository, the virtual environment, and the cached `2.7 GB` model weights.
+The `update` command moves the demo to the commit that the installed Caliper version pins.
+The `remove` command deletes the repository, the virtual environment, and the `2.7 GB` cached weights.
 
 ### App Settings
 
@@ -59,22 +59,109 @@ Pass `--demos` to the packaged Caliper installer to install this demo alongside 
 Demo Manager stores all files for this demo in `~/Library/Application Support/Caliper/demos/stable-diffusion/`.
 That directory contains `repo/`, `venv/`, `models/hf/`, `env.sh`, and `demo.json`.
 
-The `caliper demo install` step installs only the repository and Python dependencies.
+The `caliper demo install` command installs only the repository and Python dependencies.
 On the first run, `caliper-diffusion` checks Metal, reads license acceptance from `demo.json`, and downloads the `2.7 GB` fp16 weights into `models/hf/`.
 Direct calls to `venv/bin/caliper-diffusion` also detect `demo.json` and cache weights inside `models/hf/`.
 As a result, `caliper demo remove stable-diffusion` reclaims all downloaded weights.
 
-## Demo Execution
+## Caliper App Views
 
-Load `env.sh` and pass a new folder to `--output`:
+The repository ships three Caliper App instruments under `instruments/` and five custom pieces under `pieces/`.
+Each instrument opens one full-panel view in Caliper App.
+The `U-Net` view (`Model 3D`) renders all 18 activation slabs, 12 skip arcs, the `x0` preview, and a pinned slab card.
+The `Word Attribution` view renders seven DAAM word layers over the `x0` image with continuous word focus.
+The `Fine-Tune` view compares parent and fork samples side by side with Frobenius LoRA norms and a smoothed loss trace.
+
+| View | Blueprint | Pieces | Purpose |
+|---|---|---|---|
+| `U-Net` (`unet`) | `instruments/unet/unet.blueprint.toml` | `unet_slabs@1`, `unet_stage@1` | 18 Viridis activation slabs across 51 evaluations |
+| `Word Attribution` (`word_attribution`) | `instruments/word_attribution/word_attribution.blueprint.toml` | `word_attribution_layers@1`, `word_attribution_stage@1` | 3-D DAAM word stack over the 512-pixel image |
+| `Fine-Tune` (`finetune`) | `instruments/finetune/finetune.blueprint.toml` | `finetune_stage@1` | Paired parent and fork samples, LoRA norms, and loss |
+
+## Live Inference Stream
+
+Pass `--live` and `--with-daam` to `caliper-diffusion` to stream each U-Net evaluation to Caliper App as inference runs.
+The producer publishes 18 activation slabs, `slabs_packed`, `slab_stats`, `x0`, `x0_full`, `eval_meta`, and cumulative DAAM maps after every evaluation.
+Pass `--wait-viewer` to hold evaluation 1 until Caliper App connects.
+Pass `--hold-seconds` to keep the stream open after evaluation 51.
+
+```sh
+source "$HOME/Library/Application Support/Caliper/demos/stable-diffusion/env.sh"
+caliper-diffusion --live --with-daam --wait-viewer 30 --hold-seconds 60 \
+  --output "$HOME/caliper-sd-live"
+```
+
+The live process prints its stream URL to standard output.
+Open any view against that URL with `python -m caliper_diffusion.app`:
+
+```sh
+python -m caliper_diffusion.app \
+  --caliper-bin /Applications/Caliper.app/Contents/MacOS/caliper \
+  --workspace "$HOME/caliper-sd-ws" \
+  --data-dir "$HOME/caliper-sd-data" \
+  --url "http://127.0.0.1:<port>/?token=<token>" \
+  --view unet --check --out "$HOME/unet.png"
+```
+
+Pass `--view word_attribution` or `--view finetune` to load the other views with the same launcher.
+The launcher validates all five pieces with `piece.check`, installs them into the workspace, and loads the selected blueprint.
+
+## Hosted LoRA Fine-Tune
+
+The script `src/caliper_diffusion/finetune.py` trains a rank-4 LoRA adapter on 24 reef photos from NOAA inside Caliper App.
+Place the 24 JPEG photos from `finetune/noaa-photos.json` in `finetune/data/noaa`, or pass `--data` with that folder.
+Caliper App runs the script as a managed run (`finetune-1`) and streams `loss`, `lr`, `grad_norm`, `sample`, `sample_128`, `photo`, and `lora_norms`.
+
+Caliper App forks a second run (`finetune-2`) from `finetune-1` through `run.fork` with an adapter-only checkpoint.
+The checkpoint saves only the LoRA weights and AdamW state, thus each file stays under 10 MB.
+Use `python -m caliper_diffusion.hosted_finetune` to start `finetune-1` and fork `finetune-2` through Caliper API or `caliper-mcp`:
+
+```sh
+python -m caliper_diffusion.hosted_finetune \
+  --api-file "$HOME/caliper-sd-data/api.json" \
+  --data "$HOME/noaa-photos" \
+  --steps 200 --fork-step 100 --fork-lr 1e-3 --sample-every 50
+```
+
+You can also run the standalone shell script to record parent and fork folders outside Caliper App:
+
+```sh
+"$HOME/Library/Application Support/Caliper/demos/stable-diffusion/repo/finetune/run.sh" \
+  "$HOME/caliper-sd-finetune" 200 100 1e-3 50
+```
+
+The shell script finds the Demo Manager Python automatically and writes parent and fork outputs into the target folder.
+
+## Unattended Demo Script
+
+The `caliper-diffusion-demo` command runs the entire three-view demo in one hidden Caliper session without manual input.
+It streams 51 real U-Net evaluations live across `U-Net` and `Word Attribution`, then runs or replays a forked LoRA run in `Fine-Tune`.
+The script verifies every view with `blueprint.check` and writes nine PNG screenshots, a real-speed `demo-live.mp4` video, and `demo-summary.json`.
+
+Run the unattended demo with real NOAA photos:
+
+```sh
+caliper-diffusion-demo \
+  --noaa-dir "$HOME/noaa-photos" \
+  --output-dir "$HOME/caliper-sd-demo"
+```
+
+Pass `--finetune-replay-dir` to replay recorded `finetune-1` and `finetune-2` folders instead of a new GPU fine-tune.
+Pass `--synthetic` to test all three views offline without model weights or Metal.
+Pass `--accept-license` on standalone checkouts before the first download.
+Pass `--caliper-bin` when the `caliper` executable is not on `PATH`.
+
+## Offline Capture and Web Export
+
+Load `env.sh` and pass a new folder to `--output` for an offline capture and web export:
 
 ```sh
 source "$HOME/Library/Application Support/Caliper/demos/stable-diffusion/env.sh"
 caliper-diffusion --output "$HOME/caliper-sd-capture"
 ```
 
-You can also invoke `"$HOME/Library/Application Support/Caliper/demos/stable-diffusion/venv/bin/caliper-diffusion"` directly without `env.sh`.
-For standalone checkouts without `demo.json`, pass `--accept-license` for non-interactive runs before the model is in the cache.
+You can also run `"$HOME/Library/Application Support/Caliper/demos/stable-diffusion/venv/bin/caliper-diffusion"` directly without `env.sh`.
+For standalone checkouts without `demo.json`, pass `--accept-license` before the first download.
 The command refuses an output folder that already contains capture files.
 
 The command checks Metal before any model download.
@@ -90,26 +177,17 @@ python3 -m http.server --directory "$HOME/Library/Application Support/Caliper/de
 ```
 
 The repository ships a pre-recorded `export/` bundle that `viewer/` loads directly at `http://127.0.0.1:8000/viewer/`.
-Copy `viewer/` beside a new capture's `export/` folder if you want to preview that capture in the browser.
+Copy `viewer/` beside a new `export/` folder to preview a fresh capture in a browser.
 
-Run DAAM word attribution into a new folder with this command:
+Run DAAM attribution into a new folder with this command:
 
 ```sh
 python -m caliper_diffusion.attribution --output "$HOME/caliper-sd-attribution"
 ```
 
-Run the forked LoRA fine-tune script after you place the 24 NOAA photos from `finetune/noaa-photos.json` in `finetune/data/noaa`:
-
-```sh
-"$HOME/Library/Application Support/Caliper/demos/stable-diffusion/repo/finetune/run.sh" \
-  "$HOME/caliper-sd-finetune" 200 100 1e-3 50
-```
-
-The script finds the Demo Manager Python automatically and writes parent and fork runs into the target folder.
-
 ## Output Files
 
-Each capture writes these files into the output folder:
+Each offline capture writes these files into the output folder:
 
 | File | Contents |
 |---|---|
@@ -166,4 +244,5 @@ TMPDIR="$PWD/scratch/tmp" MPLCONFIGDIR="$PWD/scratch/matplotlib" \
 rm -rf scratch
 ```
 
+Set `CALIPER_BIN` to include the hidden view tests and synthetic demo test.
 See `REPORT.md` for reference run timings, output sizes, and verification details.
