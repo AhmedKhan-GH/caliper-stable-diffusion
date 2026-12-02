@@ -31,6 +31,21 @@ PIECES_DIR = PACKAGE_ROOT / "pieces"
 INSTRUMENTS_DIR = PACKAGE_ROOT / "instruments"
 UNET_INSTRUMENT_DIR = INSTRUMENTS_DIR / "unet"
 UNET_BLUEPRINT_PATH = UNET_INSTRUMENT_DIR / "unet.blueprint.toml"
+WORD_ATTRIBUTION_INSTRUMENT_DIR = INSTRUMENTS_DIR / "word_attribution"
+WORD_ATTRIBUTION_BLUEPRINT_PATH = WORD_ATTRIBUTION_INSTRUMENT_DIR / "word_attribution.blueprint.toml"
+
+INSTRUMENT_VIEWS: dict[str, dict[str, Any]] = {
+    "unet": {
+        "blueprint_path": UNET_BLUEPRINT_PATH,
+        "title": "Model 3D",
+        "program_id": "unet_slabs",
+    },
+    "word_attribution": {
+        "blueprint_path": WORD_ATTRIBUTION_BLUEPRINT_PATH,
+        "title": "Word Attribution",
+        "program_id": "word_attribution_layers",
+    },
+}
 
 _PIECE_FILE_MAP: tuple[tuple[str, str], ...] = (
     ("common", "common.wgsl"),
@@ -180,6 +195,28 @@ def register_workspace_pieces(
     return hashes
 
 
+def load_instrument(
+    client: CommandClient,
+    *,
+    view: str = "unet",
+    blueprint_path: str | Path | None = None,
+    piece_hashes: Mapping[str, str] | None = None,
+    staged: bool = False,
+) -> dict[str, Any]:
+    """Load a diffusion instrument blueprint into Caliper App via ``blueprint.new`` + ``blueprint.set_text``."""
+    spec = INSTRUMENT_VIEWS.get(view)
+    if spec is None:
+        known = ", ".join(sorted(INSTRUMENT_VIEWS))
+        raise UnetAppError(f"Unknown instrument view {view!r}; expected one of: {known}")
+    target_path = Path(blueprint_path) if blueprint_path is not None else Path(spec["blueprint_path"])
+    raw_text = target_path.read_text(encoding="utf-8")
+    text = render_blueprint_with_hashes(raw_text, piece_hashes) if piece_hashes else raw_text
+    state = client.call("blueprint.get")
+    if not state.get("open"):
+        client.call("blueprint.new", title=str(spec["title"]))
+    return client.call("blueprint.set_text", text=text, staged=bool(staged))
+
+
 def open_unet_blueprint(
     client: CommandClient,
     blueprint_path: str | Path = UNET_BLUEPRINT_PATH,
@@ -188,12 +225,13 @@ def open_unet_blueprint(
     staged: bool = False,
 ) -> dict[str, Any]:
     """Load ``unet.blueprint.toml`` into Caliper App via ``blueprint.new`` + ``blueprint.set_text``."""
-    raw_text = Path(blueprint_path).read_text(encoding="utf-8")
-    text = render_blueprint_with_hashes(raw_text, piece_hashes) if piece_hashes else raw_text
-    state = client.call("blueprint.get")
-    if not state.get("open"):
-        client.call("blueprint.new", title="Model 3D")
-    return client.call("blueprint.set_text", text=text, staged=bool(staged))
+    return load_instrument(
+        client,
+        view="unet",
+        blueprint_path=blueprint_path,
+        piece_hashes=piece_hashes,
+        staged=staged,
+    )
 
 
 def check_blueprint(
@@ -414,9 +452,22 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--data-dir", type=Path, required=True, help="Caliper data directory for api.json")
     parser.add_argument("--url", type=str, default=None, help="Optional live Caliper stream URL")
     parser.add_argument("--size", type=str, default="1440x900", help="Hidden window size WxH")
+    parser.add_argument(
+        "--view",
+        type=str,
+        choices=tuple(sorted(INSTRUMENT_VIEWS)),
+        default="unet",
+        help="Diffusion instrument view to load",
+    )
     parser.add_argument("--sync-hashes", action="store_true", help="Write computed piece hashes back into repo files")
     parser.add_argument("--check", action="store_true", help="Run blueprint.check and verify zero errors/lint")
     parser.add_argument("--pin-slab", type=int, default=None, help="Optional slab index 0..17 to pin before capture")
+    parser.add_argument(
+        "--focus-word",
+        type=float,
+        default=None,
+        help="Optional continuous word focus -1.0..6.0 for word_attribution view",
+    )
     parser.add_argument("--out", type=Path, default=None, help="Optional PNG path to capture after loading")
     args = parser.parse_args(argv)
 
@@ -441,12 +492,17 @@ def main(argv: Sequence[str] | None = None) -> None:
             sync_source_hashes=args.sync_hashes,
         )
         if args.sync_hashes:
-            bp_text = UNET_BLUEPRINT_PATH.read_text(encoding="utf-8")
-            UNET_BLUEPRINT_PATH.write_text(render_blueprint_with_hashes(bp_text, hashes), encoding="utf-8")
+            for spec in INSTRUMENT_VIEWS.values():
+                bp_path = Path(spec["blueprint_path"])
+                if bp_path.is_file():
+                    bp_text = bp_path.read_text(encoding="utf-8")
+                    bp_path.write_text(render_blueprint_with_hashes(bp_text, hashes), encoding="utf-8")
 
-        open_unet_blueprint(session.client, UNET_BLUEPRINT_PATH, piece_hashes=hashes)
+        load_instrument(session.client, view=args.view, piece_hashes=hashes)
         if args.pin_slab is not None:
             session.client.call("state.set", id="selected_slab", value=int(args.pin_slab))
+        if args.focus_word is not None:
+            session.client.call("state.set", id="focus_word", value=float(args.focus_word))
 
         summary: dict[str, Any] = {"hashes": hashes}
         if args.check:
