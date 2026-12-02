@@ -13,6 +13,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import sys
 import time
 from typing import Any, Mapping, Sequence
@@ -82,7 +83,10 @@ def load_recorded_run(run_dir: str | Path) -> dict[str, Any]:
     last_step = ordered_steps[-1]
     groups = list(start_ev["groups"]) if start_ev and start_ev.get("groups") else []
     num_groups = len(groups) or (len(next(iter(norms.values()))) if norms else 32)
-    first_lr = float(steps[ordered_steps[0]].get("lr") or (start_ev.get("lr") if start_ev else LEARNING_RATE))
+    raw_lr = steps[ordered_steps[0]].get("lr")
+    if raw_lr is None and start_ev is not None:
+        raw_lr = start_ev.get("lr")
+    first_lr = float(LEARNING_RATE if raw_lr is None else raw_lr)
 
     samples_dir = folder / "samples"
     sample_files: dict[int, Path] = {}
@@ -198,6 +202,32 @@ def _load_sample_image(run_data: Mapping[str, Any], step: int) -> Image.Image:
     return make_synthetic_sample(step, is_fork=bool(run_data.get("is_fork")))
 
 
+def _parse_checkpoint_steps(spec: str) -> set[int]:
+    steps: set[int] = set()
+    for token in str(spec or "").split(","):
+        cleaned = token.strip()
+        if not cleaned:
+            continue
+        val = int(cleaned)
+        if val > 0:
+            steps.add(val)
+    return steps
+
+
+def _save_kept_checkpoint(run: Any, model: Any, optimizer: Any, step: int) -> None:
+    """Save a checkpoint via ``ManagedRun.checkpoint`` and place a regular copy under ``kept/``."""
+    if run is None or not getattr(run, "dir", None):
+        return
+    path = Path(run.checkpoint(model, optimizer))
+    kept_dir = Path(run.dir) / "kept"
+    kept_dir.mkdir(parents=True, exist_ok=True)
+    target = kept_dir / f"checkpoint-{int(step)}{path.suffix}"
+    if not target.exists():
+        tmp = kept_dir / f".checkpoint-{int(step)}.{os.getpid()}.tmp"
+        shutil.copyfile(path, tmp)
+        os.replace(tmp, target)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Replay recorded or synthetic fine-tune runs into Caliper App.")
     parser.add_argument("--source-dir", type=Path, default=None, help="Recorded run folder with telemetry.jsonl and samples/.")
@@ -207,6 +237,12 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--start-step", type=int, default=1, help="Synthetic mode: first 1-based training step.")
     parser.add_argument("--steps", type=int, default=1000, help="Last 1-based step to replay.")
     parser.add_argument("--sample-every", type=int, default=50, help="Synthetic mode: sample interval.")
+    parser.add_argument(
+        "--checkpoint-at",
+        type=str,
+        default="",
+        help="Synthetic mode: comma-separated 1-based steps at which to save kept checkpoints for run.fork.",
+    )
     parser.add_argument("--lr", type=float, default=None, help="Optional override learning rate.")
     parser.add_argument("--step-delay", type=float, default=0.0, help="Seconds to sleep per step (for live video pacing).")
     parser.add_argument(
@@ -224,18 +260,28 @@ def main(argv: Sequence[str] | None = None) -> None:
     import caliper
     from caliper import _managed
 
-    managed = _managed.current()
-    resumed_fork = bool(managed is not None and (managed.resume or managed.parent))
+    # Attach Caliper before building run_data so resumed run.fork processes load their checkpoint
+    # and populate ``run.step`` and ``run.params`` first.
+    model = torch.nn.Linear(1, 1, bias=False)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=float(args.lr if args.lr is not None else LEARNING_RATE))
+    caliper.watch(model, optimizer, activations=False, groups=False, scene=False)
+
+    run = _managed.current()
+    resumed_fork = bool(run is not None and (run.resume or run.parent))
 
     if args.synthetic:
         is_fork = bool(args.is_fork or resumed_fork)
         start_step = int(args.start_step)
-        if resumed_fork and managed is not None and managed.step:
-            start_step = max(start_step, int(managed.step) + 1)
-        lr_override = args.lr
-        if lr_override is None and managed is not None and "lr" in managed.params:
-            lr_override = float(managed.params["lr"])
-        lr_val = float(lr_override if lr_override is not None else (1e-3 if is_fork else LEARNING_RATE))
+        if resumed_fork and run is not None and run.step is not None:
+            start_step = max(start_step, int(run.step) + 1)
+        if resumed_fork and run is not None and "lr" in run.params:
+            lr_val = float(run.params["lr"])
+        elif args.lr is not None:
+            lr_val = float(args.lr)
+        elif run is not None and "lr" in run.params:
+            lr_val = float(run.params["lr"])
+        else:
+            lr_val = 1e-3 if is_fork else LEARNING_RATE
         run_data = build_synthetic_run(
             is_fork=is_fork,
             start_step=start_step,
@@ -248,20 +294,21 @@ def main(argv: Sequence[str] | None = None) -> None:
         if src is None:
             raise SystemExit("Pass --source-dir <dir> or --synthetic")
         run_data = load_recorded_run(src)
-        if args.lr is not None:
+        if resumed_fork and run is not None and "lr" in run.params:
+            run_data["lr"] = float(run.params["lr"])
+        elif args.lr is not None:
             run_data["lr"] = float(args.lr)
 
     initial_lr = float(run_data["lr"])
+    optimizer.param_groups[0]["lr"] = initial_lr
     num_groups = int(run_data["num_groups"])
     steps_map: dict[int, dict[str, Any]] = run_data["steps"]
     norms_map: dict[int, list[float]] = run_data["norms"]
     sample_steps_set: set[int] = set(run_data.get("sample_files") or ()) | set(run_data.get("synthetic_sample_steps") or ())
+    checkpoint_steps: set[int] = set()
+    if args.synthetic and run is not None and not resumed_fork:
+        checkpoint_steps = _parse_checkpoint_steps(args.checkpoint_at) | {st for st in sample_steps_set if st > 0}
 
-    model = torch.nn.Linear(1, 1, bias=False)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=initial_lr)
-    caliper.watch(model, optimizer, activations=False, groups=False, scene=False)
-
-    run = _managed.current()
     first_step = int(run_data["first_step"])
     last_step = min(int(args.steps), int(run_data["last_step"]))
 
@@ -330,12 +377,16 @@ def main(argv: Sequence[str] | None = None) -> None:
         caliper._CTL.n = first_step - 1
 
         for step in range(first_step, last_step + 1):
+            if run is not None and run.stopping:
+                break
             ev = steps_map.get(step)
             if ev is None:
                 continue
             loss_val = float(ev["loss"])
-            lr_val = float(ev.get("lr") or optimizer.param_groups[0]["lr"])
-            grad_val = float(ev.get("grad_norm") or 0.0)
+            raw_step_lr = ev.get("lr")
+            lr_val = float(optimizer.param_groups[0]["lr"] if raw_step_lr is None else raw_step_lr)
+            raw_grad = ev.get("grad_norm")
+            grad_val = float(0.0 if raw_grad is None else raw_grad)
             optimizer.param_groups[0]["lr"] = lr_val
 
             loss_t = model.weight.sum() * 0.0 + loss_val
@@ -344,6 +395,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             optimizer.step()
             caliper.series(float(optimizer.param_groups[0]["lr"]), "lr_used")
             optimizer.zero_grad(set_to_none=True)
+
+            if step in checkpoint_steps:
+                _save_kept_checkpoint(run, model, optimizer, step)
 
             if step in norms_map:
                 if step == last_step and args.step_delay == 0.0:
@@ -354,12 +408,19 @@ def main(argv: Sequence[str] | None = None) -> None:
                 if step == first_step or step == last_step:
                     publish_photo(step)
 
+            if run is not None and run.stopping:
+                break
             if args.step_delay > 0.0:
                 time.sleep(args.step_delay)
 
-        if args.hold_after > 0.0:
+        if args.hold_after > 0.0 and not resumed_fork:
+            with caliper._CTL.lock:
+                caliper._CTL._report_due = True
+                caliper._CTL.busy = True
+            caliper.step(last_step)
             deadline = time.monotonic() + args.hold_after
             while time.monotonic() < deadline and not (run is not None and run.stopping):
+                caliper.step(last_step)
                 time.sleep(0.05)
     finally:
         try:

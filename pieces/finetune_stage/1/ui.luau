@@ -101,6 +101,7 @@ local settle_frames = 3
 local last_want_p_idx = -999
 local last_want_f_idx = -999
 local last_selected_step = -999
+local last_fork_loss_start = -1
 local fork_requested = false
 
 -- Scrub interaction state
@@ -110,6 +111,27 @@ local loss_dragging = false
 -- ---- Helpers ----
 
 local ALPHA_OPAQUE = 4278190080 -- 0xFF000000 (ABGR u32 layout matching theme.rgba)
+local HUGE = math.huge
+
+local function is_finite(v: number): boolean
+	return v == v and v > -HUGE and v < HUGE
+end
+
+local function clamp_u8(v: number?): number
+	if v == nil then
+		return 0
+	end
+	if not (v == v and v > -HUGE and v < HUGE) then
+		return 0
+	end
+	if v <= 0 then
+		return 0
+	end
+	if v >= 255 then
+		return 255
+	end
+	return v // 1
+end
 
 local function init_point_grid(): ()
 	if grid_initialized then
@@ -153,13 +175,13 @@ local function tensor_fingerprint(vals: { number }): number
 	if n < 16 then
 		return -1.0
 	end
-	local s1 = vals[1] or 0.0
-	local s2 = vals[math.floor(n * 0.17) + 1] or 0.0
-	local s3 = vals[math.floor(n * 0.37) + 1] or 0.0
-	local s4 = vals[math.floor(n * 0.53) + 1] or 0.0
-	local s5 = vals[math.floor(n * 0.71) + 1] or 0.0
-	local s6 = vals[math.floor(n * 0.89) + 1] or 0.0
-	local s7 = vals[n - 2] or 0.0
+	local s1 = clamp_u8(vals[1])
+	local s2 = clamp_u8(vals[math.floor(n * 0.17) + 1])
+	local s3 = clamp_u8(vals[math.floor(n * 0.37) + 1])
+	local s4 = clamp_u8(vals[math.floor(n * 0.53) + 1])
+	local s5 = clamp_u8(vals[math.floor(n * 0.71) + 1])
+	local s6 = clamp_u8(vals[math.floor(n * 0.89) + 1])
+	local s7 = clamp_u8(vals[n - 2])
 	return s1 + s2 * 3.0 + s3 * 7.0 + s4 * 13.0 + s5 * 19.0 + s6 * 29.0 + s7 * 37.0 + n * 0.001
 end
 
@@ -178,8 +200,11 @@ local function pack_parent_tensor(t: TensorData): boolean
 	local b = 0
 	for i = 1, PIXELS_PER_IMG, 4 do
 		local r0 = vals[b + 1] or 0
+		r0 = if r0 == r0 and r0 > 0 and r0 < HUGE then (if r0 >= 255 then 255 else r0 // 1) else 0
 		local g0 = vals[b + 2] or 0
+		g0 = if g0 == g0 and g0 > 0 and g0 < HUGE then (if g0 >= 255 then 255 else g0 // 1) else 0
 		local b0 = vals[b + 3] or 0
+		b0 = if b0 == b0 and b0 > 0 and b0 < HUGE then (if b0 >= 255 then 255 else b0 // 1) else 0
 		parent_rgb_r[i] = r0
 		parent_rgb_g[i] = g0
 		parent_rgb_b[i] = b0
@@ -187,8 +212,11 @@ local function pack_parent_tensor(t: TensorData): boolean
 
 		local o1 = b + ch
 		local r1 = vals[o1 + 1] or 0
+		r1 = if r1 == r1 and r1 > 0 and r1 < HUGE then (if r1 >= 255 then 255 else r1 // 1) else 0
 		local g1 = vals[o1 + 2] or 0
+		g1 = if g1 == g1 and g1 > 0 and g1 < HUGE then (if g1 >= 255 then 255 else g1 // 1) else 0
 		local b1 = vals[o1 + 3] or 0
+		b1 = if b1 == b1 and b1 > 0 and b1 < HUGE then (if b1 >= 255 then 255 else b1 // 1) else 0
 		parent_rgb_r[i + 1] = r1
 		parent_rgb_g[i + 1] = g1
 		parent_rgb_b[i + 1] = b1
@@ -196,8 +224,11 @@ local function pack_parent_tensor(t: TensorData): boolean
 
 		local o2 = o1 + ch
 		local r2 = vals[o2 + 1] or 0
+		r2 = if r2 == r2 and r2 > 0 and r2 < HUGE then (if r2 >= 255 then 255 else r2 // 1) else 0
 		local g2 = vals[o2 + 2] or 0
+		g2 = if g2 == g2 and g2 > 0 and g2 < HUGE then (if g2 >= 255 then 255 else g2 // 1) else 0
 		local b2 = vals[o2 + 3] or 0
+		b2 = if b2 == b2 and b2 > 0 and b2 < HUGE then (if b2 >= 255 then 255 else b2 // 1) else 0
 		parent_rgb_r[i + 2] = r2
 		parent_rgb_g[i + 2] = g2
 		parent_rgb_b[i + 2] = b2
@@ -205,8 +236,11 @@ local function pack_parent_tensor(t: TensorData): boolean
 
 		local o3 = o2 + ch
 		local r3 = vals[o3 + 1] or 0
+		r3 = if r3 == r3 and r3 > 0 and r3 < HUGE then (if r3 >= 255 then 255 else r3 // 1) else 0
 		local g3 = vals[o3 + 2] or 0
+		g3 = if g3 == g3 and g3 > 0 and g3 < HUGE then (if g3 >= 255 then 255 else g3 // 1) else 0
 		local b3 = vals[o3 + 3] or 0
+		b3 = if b3 == b3 and b3 > 0 and b3 < HUGE then (if b3 >= 255 then 255 else b3 // 1) else 0
 		parent_rgb_r[i + 3] = r3
 		parent_rgb_g[i + 3] = g3
 		parent_rgb_b[i + 3] = b3
@@ -239,22 +273,37 @@ local function write_right_prefork_from_parent(): ()
 	end
 	for i = 1, PIXELS_PER_IMG, 4 do
 		local o = PIXELS_PER_IMG + i
-		pts_cols[o] = ALPHA_OPAQUE
-			+ ((parent_rgb_r[i] * 54) // 100 + 12)
-			+ ((parent_rgb_g[i] * 51) // 100 + 11) * 256
-			+ ((parent_rgb_b[i] * 46) // 100 + 9) * 65536
-		pts_cols[o + 1] = ALPHA_OPAQUE
-			+ ((parent_rgb_r[i + 1] * 54) // 100 + 12)
-			+ ((parent_rgb_g[i + 1] * 51) // 100 + 11) * 256
-			+ ((parent_rgb_b[i + 1] * 46) // 100 + 9) * 65536
-		pts_cols[o + 2] = ALPHA_OPAQUE
-			+ ((parent_rgb_r[i + 2] * 54) // 100 + 12)
-			+ ((parent_rgb_g[i + 2] * 51) // 100 + 11) * 256
-			+ ((parent_rgb_b[i + 2] * 46) // 100 + 9) * 65536
-		pts_cols[o + 3] = ALPHA_OPAQUE
-			+ ((parent_rgb_r[i + 3] * 54) // 100 + 12)
-			+ ((parent_rgb_g[i + 3] * 51) // 100 + 11) * 256
-			+ ((parent_rgb_b[i + 3] * 46) // 100 + 9) * 65536
+		local r0 = (parent_rgb_r[i] * 54) // 100 + 12
+		r0 = if r0 == r0 and r0 > 0 and r0 < HUGE then (if r0 >= 255 then 255 else r0 // 1) else 0
+		local g0 = (parent_rgb_g[i] * 51) // 100 + 11
+		g0 = if g0 == g0 and g0 > 0 and g0 < HUGE then (if g0 >= 255 then 255 else g0 // 1) else 0
+		local b0 = (parent_rgb_b[i] * 46) // 100 + 9
+		b0 = if b0 == b0 and b0 > 0 and b0 < HUGE then (if b0 >= 255 then 255 else b0 // 1) else 0
+		pts_cols[o] = ALPHA_OPAQUE + r0 + g0 * 256 + b0 * 65536
+
+		local r1 = (parent_rgb_r[i + 1] * 54) // 100 + 12
+		r1 = if r1 == r1 and r1 > 0 and r1 < HUGE then (if r1 >= 255 then 255 else r1 // 1) else 0
+		local g1 = (parent_rgb_g[i + 1] * 51) // 100 + 11
+		g1 = if g1 == g1 and g1 > 0 and g1 < HUGE then (if g1 >= 255 then 255 else g1 // 1) else 0
+		local b1 = (parent_rgb_b[i + 1] * 46) // 100 + 9
+		b1 = if b1 == b1 and b1 > 0 and b1 < HUGE then (if b1 >= 255 then 255 else b1 // 1) else 0
+		pts_cols[o + 1] = ALPHA_OPAQUE + r1 + g1 * 256 + b1 * 65536
+
+		local r2 = (parent_rgb_r[i + 2] * 54) // 100 + 12
+		r2 = if r2 == r2 and r2 > 0 and r2 < HUGE then (if r2 >= 255 then 255 else r2 // 1) else 0
+		local g2 = (parent_rgb_g[i + 2] * 51) // 100 + 11
+		g2 = if g2 == g2 and g2 > 0 and g2 < HUGE then (if g2 >= 255 then 255 else g2 // 1) else 0
+		local b2 = (parent_rgb_b[i + 2] * 46) // 100 + 9
+		b2 = if b2 == b2 and b2 > 0 and b2 < HUGE then (if b2 >= 255 then 255 else b2 // 1) else 0
+		pts_cols[o + 2] = ALPHA_OPAQUE + r2 + g2 * 256 + b2 * 65536
+
+		local r3 = (parent_rgb_r[i + 3] * 54) // 100 + 12
+		r3 = if r3 == r3 and r3 > 0 and r3 < HUGE then (if r3 >= 255 then 255 else r3 // 1) else 0
+		local g3 = (parent_rgb_g[i + 3] * 51) // 100 + 11
+		g3 = if g3 == g3 and g3 > 0 and g3 < HUGE then (if g3 >= 255 then 255 else g3 // 1) else 0
+		local b3 = (parent_rgb_b[i + 3] * 46) // 100 + 9
+		b3 = if b3 == b3 and b3 > 0 and b3 < HUGE then (if b3 >= 255 then 255 else b3 // 1) else 0
+		pts_cols[o + 3] = ALPHA_OPAQUE + r3 + g3 * 256 + b3 * 65536
 	end
 	cached_right_mode = "prefork"
 	cached_right_sig = cached_p_sig
@@ -275,13 +324,41 @@ local function pack_fork_tensor(t: TensorData): boolean
 	local b = 0
 	for i = 1, PIXELS_PER_IMG, 4 do
 		local o = PIXELS_PER_IMG + i
-		pts_cols[o] = ALPHA_OPAQUE + (vals[b + 1] or 0) + (vals[b + 2] or 0) * 256 + (vals[b + 3] or 0) * 65536
+		local r0 = vals[b + 1] or 0
+		r0 = if r0 == r0 and r0 > 0 and r0 < HUGE then (if r0 >= 255 then 255 else r0 // 1) else 0
+		local g0 = vals[b + 2] or 0
+		g0 = if g0 == g0 and g0 > 0 and g0 < HUGE then (if g0 >= 255 then 255 else g0 // 1) else 0
+		local b0 = vals[b + 3] or 0
+		b0 = if b0 == b0 and b0 > 0 and b0 < HUGE then (if b0 >= 255 then 255 else b0 // 1) else 0
+		pts_cols[o] = ALPHA_OPAQUE + r0 + g0 * 256 + b0 * 65536
+
 		local o1 = b + ch
-		pts_cols[o + 1] = ALPHA_OPAQUE + (vals[o1 + 1] or 0) + (vals[o1 + 2] or 0) * 256 + (vals[o1 + 3] or 0) * 65536
+		local r1 = vals[o1 + 1] or 0
+		r1 = if r1 == r1 and r1 > 0 and r1 < HUGE then (if r1 >= 255 then 255 else r1 // 1) else 0
+		local g1 = vals[o1 + 2] or 0
+		g1 = if g1 == g1 and g1 > 0 and g1 < HUGE then (if g1 >= 255 then 255 else g1 // 1) else 0
+		local b1 = vals[o1 + 3] or 0
+		b1 = if b1 == b1 and b1 > 0 and b1 < HUGE then (if b1 >= 255 then 255 else b1 // 1) else 0
+		pts_cols[o + 1] = ALPHA_OPAQUE + r1 + g1 * 256 + b1 * 65536
+
 		local o2 = o1 + ch
-		pts_cols[o + 2] = ALPHA_OPAQUE + (vals[o2 + 1] or 0) + (vals[o2 + 2] or 0) * 256 + (vals[o2 + 3] or 0) * 65536
+		local r2 = vals[o2 + 1] or 0
+		r2 = if r2 == r2 and r2 > 0 and r2 < HUGE then (if r2 >= 255 then 255 else r2 // 1) else 0
+		local g2 = vals[o2 + 2] or 0
+		g2 = if g2 == g2 and g2 > 0 and g2 < HUGE then (if g2 >= 255 then 255 else g2 // 1) else 0
+		local b2 = vals[o2 + 3] or 0
+		b2 = if b2 == b2 and b2 > 0 and b2 < HUGE then (if b2 >= 255 then 255 else b2 // 1) else 0
+		pts_cols[o + 2] = ALPHA_OPAQUE + r2 + g2 * 256 + b2 * 65536
+
 		local o3 = o2 + ch
-		pts_cols[o + 3] = ALPHA_OPAQUE + (vals[o3 + 1] or 0) + (vals[o3 + 2] or 0) * 256 + (vals[o3 + 3] or 0) * 65536
+		local r3 = vals[o3 + 1] or 0
+		r3 = if r3 == r3 and r3 > 0 and r3 < HUGE then (if r3 >= 255 then 255 else r3 // 1) else 0
+		local g3 = vals[o3 + 2] or 0
+		g3 = if g3 == g3 and g3 > 0 and g3 < HUGE then (if g3 >= 255 then 255 else g3 // 1) else 0
+		local b3 = vals[o3 + 3] or 0
+		b3 = if b3 == b3 and b3 > 0 and b3 < HUGE then (if b3 >= 255 then 255 else b3 // 1) else 0
+		pts_cols[o + 3] = ALPHA_OPAQUE + r3 + g3 * 256 + b3 * 65536
+
 		b += step_ch
 	end
 	cached_f_sig = sig
@@ -301,9 +378,12 @@ local function copy_steps_tensor(slot: string, dst: { number }): boolean
 	local n = #vals
 	table.clear(dst)
 	for i = 1, n do
-		dst[i] = math.floor((vals[i] or 0.0) + 0.5)
+		local v = vals[i]
+		if v ~= nil and is_finite(v) then
+			table.insert(dst, math.floor(v + 0.5))
+		end
 	end
-	return n > 0
+	return #dst > 0
 end
 
 local function rebuild_merged_steps(): ()
@@ -330,6 +410,8 @@ local function refresh_lora_norms(norms_slot: string, steps_slot: string, out_st
 	local nt = sources.tensor(norms_slot)
 	local st = sources.tensor(steps_slot)
 	if nt == nil or st == nil or #nt.values == 0 or #st.values == 0 then
+		table.clear(out_steps)
+		table.clear(out_totals)
 		return
 	end
 	local shape = nt.shape
@@ -338,19 +420,28 @@ local function refresh_lora_norms(norms_slot: string, steps_slot: string, out_st
 	local svals = st.values
 	local nvals = nt.values
 	local m = math.min(cols, #svals)
+	table.clear(out_steps)
+	table.clear(out_totals)
 	if m <= 0 or rows <= 0 then
 		return
 	end
-	table.clear(out_steps)
-	table.clear(out_totals)
 	for c = 0, m - 1 do
-		local sum_sq = 0.0
-		for g = 0, rows - 1 do
-			local v = nvals[g * cols + c + 1] or 0.0
-			sum_sq += v * v
+		local raw_s = svals[c + 1]
+		if raw_s ~= nil and raw_s == raw_s and raw_s > -HUGE and raw_s < HUGE then
+			local sum_sq = 0.0
+			local any_finite = false
+			for g = 0, rows - 1 do
+				local v = nvals[g * cols + c + 1]
+				if v ~= nil and v == v and v > -HUGE and v < HUGE then
+					sum_sq += v * v
+					any_finite = true
+				end
+			end
+			if any_finite and sum_sq == sum_sq and sum_sq > -HUGE and sum_sq < HUGE then
+				table.insert(out_steps, math.floor(raw_s + 0.5))
+				table.insert(out_totals, math.sqrt(math.max(0.0, sum_sq)))
+			end
 		end
-		out_steps[c + 1] = math.floor((svals[c + 1] or 0.0) + 0.5)
-		out_totals[c + 1] = math.sqrt(math.max(0.0, sum_sq))
 	end
 end
 
@@ -399,28 +490,56 @@ local function compute_ema_series(
 	table.clear(out_x)
 	table.clear(out_y)
 	local n = math.min(#xs, #ys)
-	if n == 0 then
+	if n == 0 or not is_finite(x_offset) then
 		return -1.0, 0.0
 	end
 	-- Decimate smoothly to at most ~240 polyline points for fast crisp rendering.
 	local stride = math.max(1, math.floor(n / 240))
-	local ema = seed_ema
+	local ema: number? = if seed_ema ~= nil and is_finite(seed_ema) then seed_ema else nil
 	local max_x = 0.0
+	local last_kept_i = 0
+	local last_x = 0.0
+	local last_ema: number? = nil
 	for i = 1, n do
-		local x = (xs[i] or (i - 1)) + x_offset
-		local y = ys[i] or 0.0
-		if ema == nil then
-			ema = y
-		else
-			ema = LOSS_EMA_ALPHA * y + (1.0 - LOSS_EMA_ALPHA) * ema
+		local raw_x = xs[i]
+		local raw_y = ys[i]
+		if
+			raw_x ~= nil
+			and raw_y ~= nil
+			and raw_x == raw_x
+			and raw_x > -HUGE
+			and raw_x < HUGE
+			and raw_y == raw_y
+			and raw_y > -HUGE
+			and raw_y < HUGE
+		then
+			local x = raw_x + x_offset
+			if x == x and x > -HUGE and x < HUGE then
+				local next_ema: number
+				if ema == nil then
+					next_ema = raw_y
+				else
+					next_ema = LOSS_EMA_ALPHA * raw_y + (1.0 - LOSS_EMA_ALPHA) * ema
+				end
+				if next_ema == next_ema and next_ema > -HUGE and next_ema < HUGE then
+					ema = next_ema
+					if x > max_x then
+						max_x = x
+					end
+					last_x = x
+					last_ema = next_ema
+					if #out_x == 0 or i == n or (i % stride == 0) then
+						table.insert(out_x, x)
+						table.insert(out_y, next_ema)
+						last_kept_i = i
+					end
+				end
+			end
 		end
-		if x > max_x then
-			max_x = x
-		end
-		if i == 1 or i == n or (i % stride == 0) then
-			table.insert(out_x, x)
-			table.insert(out_y, ema)
-		end
+	end
+	if last_ema ~= nil and last_kept_i < n and (#out_x == 0 or out_x[#out_x] ~= last_x) then
+		table.insert(out_x, last_x)
+		table.insert(out_y, last_ema)
 	end
 	return ema or -1.0, max_x
 end
@@ -448,6 +567,13 @@ local function detected_fork_step(): number
 	if #fork_norm_steps > 0 then
 		return fork_norm_steps[1]
 	end
+	local raw_fls = state.get("fork_loss_start")
+	if type(raw_fls) == "number" and is_finite(raw_fls) then
+		local fls = math.floor(raw_fls + 0.5)
+		if fls > 0 then
+			return fls
+		end
+	end
 	return DEFAULT_FORK_STEP
 end
 
@@ -469,21 +595,40 @@ local function refresh_metadata(): ()
 			parent_ema_x,
 			parent_ema_y
 		)
+	else
+		table.clear(parent_ema_x)
+		table.clear(parent_ema_y)
+		parent_ema_last = -1.0
+		parent_loss_max_x = 0.0
 	end
+
+	local raw_fls = state.get("fork_loss_start")
+	local cur_fls = if type(raw_fls) == "number" and is_finite(raw_fls)
+		then math.max(0, math.floor(raw_fls + 0.5))
+		else 0
 
 	local f_loss = sources.series("fork_loss")
 	if f_loss ~= nil and #f_loss.y > 0 then
-		-- If fork_loss came from run.fork with leading NaNs skipped in series.x, align fork_loss_start
-		-- so subsequent blueprint.check calls slice past the NaN prefix cleanly.
-		local first_x = f_loss.x[1] or 0.0
-		local raw_fls = state.get("fork_loss_start")
-		local cur_fls = if type(raw_fls) == "number" then math.floor(raw_fls + 0.5) else 0
-		if cur_fls == 0 and first_x >= 10.0 then
-			state.set("fork_loss_start", math.floor(first_x + 0.5))
+		-- Caliper's slice transform drops the sliced prefix and re-indexes series.x from 0.
+		-- When fork_loss_raw came from run.fork at step K, leading NaNs are skipped in
+		-- sources.series("fork_loss") while preserving their indices, so first_x >= 1.0
+		-- reveals the remaining NaN prefix length. Advance fork_loss_start past those NaNs
+		-- so blueprint.check sees zero nan_values on fork_loss.
+		local raw_first_x = f_loss.x[1] or 0.0
+		local first_x = if is_finite(raw_first_x) then raw_first_x else 0.0
+		if first_x >= 1.0 then
+			local next_fls = cur_fls + math.floor(first_x + 0.5)
+			if next_fls ~= cur_fls then
+				state.set("fork_loss_start", next_fls)
+				settle_frames = math.max(settle_frames, 3)
+			end
 		end
 
 		local f_step = detected_fork_step()
-		local x_shift = if first_x >= 10.0 then 1.0 else (f_step + 1.0)
+		local x_shift = if cur_fls > 0
+			then (cur_fls + 1.0)
+			elseif first_x >= 1.0 then 1.0
+			else (f_step + 1.0)
 		local seed = lookup_ema_at_step(parent_ema_x, parent_ema_y, f_step)
 		fork_ema_last, fork_loss_max_x = compute_ema_series(
 			f_loss.x,
@@ -494,6 +639,10 @@ local function refresh_metadata(): ()
 			fork_ema_y
 		)
 	else
+		if cur_fls > 0 then
+			state.set("fork_loss_start", 0)
+			settle_frames = math.max(settle_frames, 3)
+		end
 		table.clear(fork_ema_x)
 		table.clear(fork_ema_y)
 		fork_ema_last = -1.0
@@ -526,24 +675,27 @@ local function fit_text_width(txt: string, mono: boolean, max_w: number): string
 	if max_w <= 12.0 then
 		return ""
 	end
-	local tw, _ = canvas.text_size(txt, mono)
+	local tw = ui.text_width(txt, mono)
 	if tw <= max_w then
 		return txt
 	end
 	local n = #txt
-	local lo = 1
+	local lo = 0
 	local hi = n
 	while lo < hi do
 		local mid = math.floor((lo + hi + 1) * 0.5)
 		local cand = string.sub(txt, 1, mid) .. "..."
-		local cw, _ = canvas.text_size(cand, mono)
+		local cw = ui.text_width(cand, mono)
 		if cw <= max_w then
 			lo = mid
 		else
 			hi = mid - 1
 		end
 	end
-	return string.sub(txt, 1, math.max(1, lo)) .. "..."
+	if lo <= 0 then
+		return ""
+	end
+	return string.sub(txt, 1, lo) .. "..."
 end
 
 local function set_step_all(target_step: number): ()
@@ -670,9 +822,11 @@ local function draw_card_headers(
 	local p_pw, _ = canvas.text_size(p_prefix, true)
 	local p_vw, _ = canvas.text_size(p_val_txt, true)
 	local p_total_w = p_pw + p_vw
-	local p_left_max = math.max(80.0, lw - p_total_w - 22.0)
+	local p_left_max = math.max(0.0, lw - p_total_w - 22.0)
 	local p_title = fit_text_width("Parent · finetune-1 · lr = 1e-4", false, p_left_max)
-	canvas.text(lx0 + 10.0, top_y + 2.0, p_title, COL_TEXT_BRIGHT, false)
+	if #p_title > 0 then
+		canvas.text(lx0 + 10.0, top_y + 2.0, p_title, COL_TEXT_BRIGHT, false)
+	end
 	canvas.text(lx1 - p_total_w, top_y + 3.0, p_prefix, COL_TEXT_MUTED, true)
 	canvas.text(lx1 - p_vw, top_y + 3.0, p_val_txt, COL_PARENT_TEXT, true)
 
@@ -694,9 +848,11 @@ local function draw_card_headers(
 		local wait_txt = fit_text_width(
 			if fork_requested then "Fork · starting finetune-2..." else "Fork · waiting for finetune-2",
 			false,
-			math.max(80.0, btn_x - rx0 - 18.0)
+			math.max(0.0, btn_x - rx0 - 18.0)
 		)
-		canvas.text(rx0 + 10.0, top_y + 2.0, wait_txt, COL_TEXT_MUTED, false)
+		if #wait_txt > 0 then
+			canvas.text(rx0 + 10.0, top_y + 2.0, wait_txt, COL_TEXT_MUTED, false)
+		end
 
 		local btn_bg = if btn_hov then COL_BRONZE_FILL else COL_BG_SUBTLE
 		canvas.rounded_rect_filled(btn_x, btn_y, btn_w, btn_h, 3.0, btn_bg)
@@ -717,13 +873,15 @@ local function draw_card_headers(
 	elseif not post_fork then
 		local r_right_txt = string.format("Shared baseline (< step %d)", fork_step)
 		local rrw, _ = canvas.text_size(r_right_txt, true)
-		local r_left_max = math.max(80.0, rw - rrw - 22.0)
+		local r_left_max = math.max(0.0, rw - rrw - 22.0)
 		local r_title = fit_text_width(
 			string.format("Fork · finetune-2 · lr = 1e-3 (from step %d)", fork_step),
 			false,
 			r_left_max
 		)
-		canvas.text(rx0 + 10.0, top_y + 2.0, r_title, COL_TEXT_MUTED, false)
+		if #r_title > 0 then
+			canvas.text(rx0 + 10.0, top_y + 2.0, r_title, COL_TEXT_MUTED, false)
+		end
 		canvas.text(rx1 - rrw, top_y + 3.0, r_right_txt, COL_BRONZE_TEXT, true)
 	else
 		local f_prefix = "LoRA ‖ΔW‖_F = "
@@ -739,13 +897,15 @@ local function draw_card_headers(
 		local f_pw, _ = canvas.text_size(f_prefix, true)
 		local f_vw, _ = canvas.text_size(f_val_txt, true)
 		local f_total_w = f_pw + f_vw
-		local r_left_max = math.max(80.0, rw - f_total_w - 22.0)
+		local r_left_max = math.max(0.0, rw - f_total_w - 22.0)
 		local r_title = fit_text_width(
 			string.format("Fork · finetune-2 · lr = 1e-3 (from step %d)", fork_step),
 			false,
 			r_left_max
 		)
-		canvas.text(rx0 + 10.0, top_y + 2.0, r_title, COL_TEXT_BRIGHT, false)
+		if #r_title > 0 then
+			canvas.text(rx0 + 10.0, top_y + 2.0, r_title, COL_TEXT_BRIGHT, false)
+		end
 		canvas.text(rx1 - f_total_w, top_y + 3.0, f_prefix, COL_TEXT_MUTED, true)
 		canvas.text(rx1 - f_vw, top_y + 3.0, f_val_txt, COL_FORK_TEXT, true)
 	end
@@ -1102,15 +1262,23 @@ return {
 		init_point_grid()
 
 		local raw_sel = state.get("selected_step")
-		local sel_step = if type(raw_sel) == "number" then math.floor(raw_sel + 0.5) else -1
+		local sel_step = if type(raw_sel) == "number" and is_finite(raw_sel) then math.floor(raw_sel + 0.5) else -1
 		local raw_pi = state.get("parent_sample_idx")
-		local cur_pi = if type(raw_pi) == "number" then math.floor(raw_pi + 0.5) else -1
+		local cur_pi = if type(raw_pi) == "number" and is_finite(raw_pi) then math.floor(raw_pi + 0.5) else -1
 		local raw_fi = state.get("fork_sample_idx")
-		local cur_fi = if type(raw_fi) == "number" then math.floor(raw_fi + 0.5) else -1
+		local cur_fi = if type(raw_fi) == "number" and is_finite(raw_fi) then math.floor(raw_fi + 0.5) else -1
+		local raw_fls_top = state.get("fork_loss_start")
+		local cur_fls_top = if type(raw_fls_top) == "number" and is_finite(raw_fls_top)
+			then math.max(0, math.floor(raw_fls_top + 0.5))
+			else 0
 
 		if sel_step ~= last_selected_step then
 			last_selected_step = sel_step
 			settle_frames = 3
+		end
+		if cur_fls_top ~= last_fork_loss_start then
+			last_fork_loss_start = cur_fls_top
+			settle_frames = math.max(settle_frames, 3)
 		end
 
 		-- Refresh metadata (steps, norms, smoothed loss) on first frame, step changes, or periodic live poll.
@@ -1286,7 +1454,7 @@ return {
 			else
 				scene.draw_rect_filled(lx0, ly0, side_px, side_px, COL_BG_SUBTLE)
 				scene.draw_rect_filled(rx0, ry0, side_px, side_px, COL_BG_SUBTLE)
-				local msg = "Waiting for fine-tune samples..."
+				local msg = fit_text_width("Waiting for fine-tune samples...", false, math.max(40.0, side_px - 24.0))
 				local mw = ui.text_width(msg, false)
 				scene.draw_text(lx0 + (side_px - mw) * 0.5, ly0 + side_px * 0.5 - 7.0, msg, COL_TEXT_FAINT, false)
 				scene.draw_text(rx0 + (side_px - mw) * 0.5, ry0 + side_px * 0.5 - 7.0, msg, COL_TEXT_FAINT, false)
@@ -1299,9 +1467,10 @@ return {
 
 			-- Subtle bottom overlay pill on right card when scrubbed before the fork
 			if has_parent_pixels and not post_fork then
-				local note = if has_fork
+				local raw_note = if has_fork
 					then string.format("Shared pre-fork baseline · fork starts at step %d", fork_step)
 					else "Shared pre-fork parent weights · waiting for fork"
+				local note = fit_text_width(raw_note, false, math.max(40.0, side_px - 36.0))
 				local nw = ui.text_width(note, false)
 				local pill_w = math.min(side_px - 20.0, nw + 20.0)
 				local pill_h = ui.text_line_height() + 10.0
