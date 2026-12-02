@@ -229,6 +229,7 @@ class LiveDiffusionStream(AbstractContextManager):
         self._stop_requested = False
         self._offered = False
         self._closed = False
+        self._last_snapshot_state: dict[str, object] | None = None
 
     @property
     def stop_requested(self) -> bool:
@@ -376,6 +377,7 @@ class LiveDiffusionStream(AbstractContextManager):
         self._offered = False
         self._holder = None
         self._watch = None
+        self._last_snapshot_state = None
 
         if self.include_slabs:
             caliper.items("slabs", details={"label": [slab["name"] for slab in SLABS]})
@@ -447,7 +449,7 @@ class LiveDiffusionStream(AbstractContextManager):
                         self.pre_offer()
                         caliper.flush(timeout=0.5)
                     # Let an attaching viewer receive VIEWS, subscribe, and install any piece programs.
-                    grace_end = min(deadline, time.monotonic() + 1.0)
+                    grace_end = min(deadline, time.monotonic() + 3.0)
                     last_count = self._subscription_count()
                     last_progs = tuple(self._installed_program_states())
                     stable_since = time.monotonic() if (last_count > 0 or last_progs) else None
@@ -615,6 +617,7 @@ class LiveDiffusionStream(AbstractContextManager):
                     items="words" if self.word_labels else None,
                 )
 
+            tokens_2d: np.ndarray | None = None
             if daam_tokens_3d is not None:
                 tokens_3d = _writable_array(daam_tokens_3d, np.float32)
                 if tokens_3d.ndim != 3 or tokens_3d.shape[1:] != (64, 64):
@@ -623,7 +626,99 @@ class LiveDiffusionStream(AbstractContextManager):
                 tokens_2d = _writable_array(tokens_3d.reshape(num_tokens * 16, 256), np.float32)
                 caliper.show(torch.from_numpy(tokens_2d), name="daam_tokens", cmap="viridis", rate=0)
 
+        self._last_snapshot_state = {
+            "slab_arrays": slab_arrays,
+            "packed_slabs": packed_slabs,
+            "stats_rows": stats_rows,
+            "x0_small": x0_small,
+            "x0_big": x0_big,
+            "meta": meta,
+            "words_2d": words_2d,
+            "ranges": ranges,
+            "tokens_2d": tokens_2d,
+        }
         caliper.flush(timeout=1.0)
+
+    def _republish_last_snapshots(self) -> None:
+        """Re-publish the final evaluation's snapshot views for newly attached blueprints during hold."""
+        if self._closed or self.server is None or self._last_snapshot_state is None:
+            return
+        caliper = self._caliper
+        torch = self._torch
+        state = self._last_snapshot_state
+        slab_arrays = state["slab_arrays"]
+        packed_slabs = state["packed_slabs"]
+        stats_rows = state["stats_rows"]
+        x0_small = state["x0_small"]
+        x0_big = state["x0_big"]
+        meta = state["meta"]
+        words_2d = state["words_2d"]
+        ranges = state["ranges"]
+        tokens_2d = state["tokens_2d"]
+
+        with torch.inference_mode(), self._immediate():
+            if packed_slabs is not None and stats_rows is not None:
+                for name, slab_2d, p1, p99 in slab_arrays:  # type: ignore[union-attr]
+                    caliper.show(
+                        torch.from_numpy(slab_2d),
+                        name=name,
+                        cmap="viridis",
+                        vmin=p1,
+                        vmax=p99,
+                        rate=0,
+                    )
+                caliper.show(torch.from_numpy(packed_slabs), name="slabs_packed", rate=0)
+                caliper.show(torch.from_numpy(stats_rows), name="slab_stats", rate=0, items="slabs")
+            caliper.show(torch.from_numpy(x0_small), name="x0", rate=0)
+            caliper.show(torch.from_numpy(x0_big), name="x0_full", rate=0)
+            caliper.show(torch.from_numpy(meta), name="eval_meta", rate=0)
+            if words_2d is not None and ranges is not None:
+                caliper.show(torch.from_numpy(words_2d), name="daam_words", cmap="viridis", rate=0)
+                caliper.show(
+                    torch.from_numpy(ranges),
+                    name="daam_ranges",
+                    rate=0,
+                    items="words" if self.word_labels else None,
+                )
+            if tokens_2d is not None:
+                caliper.show(torch.from_numpy(tokens_2d), name="daam_tokens", cmap="viridis", rate=0)
+        caliper.flush(timeout=1.0)
+
+    def _pending_hold_programs(self, status_fn) -> bool:
+        try:
+            items = status_fn()
+        except Exception:
+            return False
+        return any(
+            isinstance(item, dict)
+            and str(item.get("state") or "") in ("waiting", "compiled", "running")
+            and (int(item.get("runs") or 0) == 0 or item.get("last_step") != self.last_evaluation)
+            for item in items
+        )
+
+    def _service_hold_programs(self) -> bool:
+        """Ensure any installed GPU piece runs at ``last_evaluation`` while holding the stream open."""
+        if self._closed or self._caliper is None or self.last_evaluation <= 0:
+            return False
+        programs = getattr(self._caliper, "_programs", None)
+        if programs is None or not getattr(programs, "ACTIVE", False):
+            return False
+        status_fn = getattr(programs, "status", None)
+        at_step_fn = getattr(programs, "at_step", None)
+        if not callable(status_fn) or not callable(at_step_fn):
+            return False
+        if not self._pending_hold_programs(status_fn):
+            return False
+        self._republish_last_snapshots()
+        warmup = max(1, int(getattr(programs, "WARMUP_STEPS", 8)))
+        with self._torch.inference_mode():
+            for _ in range(warmup + 1):
+                at_step_fn(0)
+                at_step_fn(int(self.last_evaluation))
+                if not self._pending_hold_programs(status_fn):
+                    break
+        self._caliper.flush(timeout=1.0)
+        return True
 
     def _hold_after_finish(self) -> None:
         if self.hold_seconds <= 0.0 or self._closed:
@@ -632,11 +727,22 @@ class LiveDiffusionStream(AbstractContextManager):
         caliper.flush(timeout=2.0)
         deadline = time.monotonic() + self.hold_seconds
         ctl = getattr(caliper, "_CTL", None)
+        last_sub_count = self._subscription_count()
+        last_service_at = 0.0
         while time.monotonic() < deadline and not self._stop_requested:
             if ctl is not None and getattr(ctl, "queue", None):
                 caliper.step(self.last_evaluation)
                 if self._stop_requested:
                     break
+            now = time.monotonic()
+            if now - last_service_at >= 0.2:
+                if self._service_hold_programs():
+                    last_service_at = time.monotonic()
+                    last_sub_count = self._subscription_count()
+            sub_count = self._subscription_count()
+            if sub_count != last_sub_count:
+                last_sub_count = sub_count
+                self._republish_last_snapshots()
             remaining = deadline - time.monotonic()
             if remaining <= 0.0:
                 break
@@ -652,6 +758,7 @@ class LiveDiffusionStream(AbstractContextManager):
         action, self._stop_action = self._stop_action, None
         watch, self._watch = self._watch, None
         self._holder = None
+        self._last_snapshot_state = None
         if caliper is not None:
             try:
                 caliper.flush(timeout=2.0)

@@ -654,3 +654,45 @@ def test_pack_slabs_layout_and_expected_views() -> None:
     views = stream.expected_views()
     assert "slabs_packed" in views
     assert "slab_stats" in views
+
+
+def test_live_stream_republish_after_inference_mode_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("caliper")
+    caliper_dir = tmp_path / "caliper-inf"
+    caliper_dir.mkdir()
+    monkeypatch.setenv("CALIPER_DATA_DIR", str(caliper_dir))
+    monkeypatch.setenv("CALIPER_SESSION", "0")
+    monkeypatch.delenv("CALIPER_NETIO", raising=False)
+    monkeypatch.delenv("CALIPER_TEST_NO_WINDOW", raising=False)
+
+    rng = np.random.default_rng(17)
+    slab_maps, slab_ch, attention, x0_128, x0_512, daam_words, daam_tokens, word_indices = _synthetic_eval_payload(
+        1, rng
+    )
+    with LiveDiffusionStream(
+        valid_tokens=len(REEF_TOKENS),
+        words=REEF_WORDS,
+        include_slabs=True,
+        include_attention=True,
+        include_daam=True,
+        wait_viewer=0.0,
+    ) as stream:
+        with torch.inference_mode():
+            stream.publish_evaluation(
+                1,
+                inference_step=1,
+                timestep=981,
+                startup_correction=False,
+                x0_128=x0_128,
+                x0_512=x0_512,
+                slab_maps=slab_maps,
+                slab_channel_stats=slab_ch,
+                attention=attention,
+                daam_words_3d=daam_words,
+                daam_tokens_3d=daam_tokens,
+                daam_word_indices=word_indices,
+            )
+        # Simulates _hold_after_finish running after torch.inference_mode() exits in capture.py.
+        stream._republish_last_snapshots()
