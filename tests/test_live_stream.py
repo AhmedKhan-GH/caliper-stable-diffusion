@@ -429,19 +429,28 @@ def test_live_stream_followed_by_caliper_recorder_in_same_process(
     monkeypatch.delenv("CALIPER_NETIO", raising=False)
     monkeypatch.delenv("CALIPER_TEST_NO_WINDOW", raising=False)
 
-    with LiveDiffusionStream(
-        valid_tokens=len(REEF_TOKENS),
-        words=REEF_WORDS,
-        wait_viewer=0.0,
-    ) as stream:
-        stream.publish_evaluation(
-            1,
-            inference_step=1,
-            timestep=981,
-            startup_correction=False,
-            x0_128=np.zeros((128, 128, 3), dtype=np.uint8),
-            x0_512=np.zeros((512, 512, 3), dtype=np.uint8),
-        )
+    x0_128 = np.zeros((128, 128, 3), dtype=np.uint8)
+    x0_512 = np.zeros((512, 512, 3), dtype=np.uint8)
+    x0_128.setflags(write=False)
+    x0_512.setflags(write=False)
+    import warnings
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", UserWarning)
+        with LiveDiffusionStream(
+            valid_tokens=len(REEF_TOKENS),
+            words=REEF_WORDS,
+            wait_viewer=0.0,
+        ) as stream:
+            stream.publish_evaluation(
+                1,
+                inference_step=1,
+                timestep=981,
+                startup_correction=False,
+                x0_128=x0_128,
+                x0_512=x0_512,
+            )
+    assert not [w for w in caught if "not writable" in str(w.message)]
 
     maps = {"latent": np.ones((2, 8, 8), dtype=np.float32)}
     summary = write_recording(maps, tmp_path / "after-live.calrec")

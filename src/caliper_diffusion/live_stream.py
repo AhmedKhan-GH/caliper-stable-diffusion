@@ -72,6 +72,14 @@ def map_attention_views(attention: Mapping[str, np.ndarray]) -> list[tuple[str, 
     return [(_ATTENTION_PATH_TO_VIEW.get(key, f"attn/{key}"), attention[key]) for key in keys]
 
 
+def _writable_array(values: np.ndarray, dtype) -> np.ndarray:
+    """Return a contiguous, writable NumPy array so torch.from_numpy emits no warnings."""
+    array = np.ascontiguousarray(values, dtype=dtype)
+    if not array.flags.writeable:
+        array = array.copy()
+    return array
+
+
 def _write_link_file(path: str | Path, url: str) -> None:
     """Write the live server URL atomically with mode 0600, matching caliper._managed."""
     target = os.path.abspath(os.fspath(path))
@@ -413,7 +421,7 @@ class LiveDiffusionStream(AbstractContextManager):
                 stats_rows = np.zeros((len(SLABS), 6), dtype=np.float32)
                 for index, spec in enumerate(SLABS):
                     name = spec["name"]
-                    slab_2d = np.ascontiguousarray(slab_maps[name], dtype=np.float32)
+                    slab_2d = _writable_array(slab_maps[name], np.float32)
                     p1, p99 = (float(value) for value in np.percentile(slab_2d, [1.0, 99.0]))
                     if p99 <= p1:
                         p99 = p1 + 1e-6
@@ -447,15 +455,15 @@ class LiveDiffusionStream(AbstractContextManager):
                             f"{view_name}: expected ({self.valid_tokens}, 16, 16), got {sliced.shape}"
                         )
                     sliced_list.append(sliced)
-                    packed = np.ascontiguousarray(sliced.reshape(self.valid_tokens * 16, 16), dtype=np.float32)
+                    packed = _writable_array(sliced.reshape(self.valid_tokens * 16, 16), np.float32)
                     caliper.show(torch.from_numpy(packed), name=view_name, cmap="viridis", rate=0)
                 if sliced_list:
                     mean_3d = np.mean(np.stack(sliced_list, axis=0), axis=0, dtype=np.float32)
-                    mean_2d = np.ascontiguousarray(mean_3d.reshape(self.valid_tokens * 16, 16), dtype=np.float32)
+                    mean_2d = _writable_array(mean_3d.reshape(self.valid_tokens * 16, 16), np.float32)
                     caliper.show(torch.from_numpy(mean_2d), name="attn/mean", cmap="viridis", rate=0)
 
-            x0_small = np.ascontiguousarray(x0_128, dtype=np.uint8)
-            x0_big = np.ascontiguousarray(x0_512, dtype=np.uint8)
+            x0_small = _writable_array(x0_128, np.uint8)
+            x0_big = _writable_array(x0_512, np.uint8)
             if x0_small.shape != (128, 128, 3):
                 raise ValueError(f"x0 must have shape (128, 128, 3), got {x0_small.shape}")
             if x0_big.shape != (512, 512, 3):
@@ -471,11 +479,11 @@ class LiveDiffusionStream(AbstractContextManager):
             caliper.series(float(timestep), name="timestep")
 
             if daam_words_3d is not None:
-                words_3d = np.ascontiguousarray(daam_words_3d, dtype=np.float32)
+                words_3d = _writable_array(daam_words_3d, np.float32)
                 if words_3d.ndim != 3 or words_3d.shape[1:] != (64, 64):
                     raise ValueError(f"daam_words_3d must have shape (W, 64, 64), got {words_3d.shape}")
                 num_words = words_3d.shape[0]
-                words_2d = np.ascontiguousarray(words_3d.reshape(num_words * 64, 64), dtype=np.float32)
+                words_2d = _writable_array(words_3d.reshape(num_words * 64, 64), np.float32)
                 caliper.show(torch.from_numpy(words_2d), name="daam_words", cmap="viridis", rate=0)
                 if daam_word_indices is not None:
                     indices = [int(i) for i in daam_word_indices]
@@ -494,11 +502,11 @@ class LiveDiffusionStream(AbstractContextManager):
                 )
 
             if daam_tokens_3d is not None:
-                tokens_3d = np.ascontiguousarray(daam_tokens_3d, dtype=np.float32)
+                tokens_3d = _writable_array(daam_tokens_3d, np.float32)
                 if tokens_3d.ndim != 3 or tokens_3d.shape[1:] != (64, 64):
                     raise ValueError(f"daam_tokens_3d must have shape (T, 64, 64), got {tokens_3d.shape}")
                 num_tokens = tokens_3d.shape[0]
-                tokens_2d = np.ascontiguousarray(tokens_3d.reshape(num_tokens * 16, 256), dtype=np.float32)
+                tokens_2d = _writable_array(tokens_3d.reshape(num_tokens * 16, 256), np.float32)
                 caliper.show(torch.from_numpy(tokens_2d), name="daam_tokens", cmap="viridis", rate=0)
 
         caliper.flush(timeout=1.0)
