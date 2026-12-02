@@ -1,5 +1,9 @@
 """Stable Diffusion 1.5 slabs and skip slots from the landing page."""
 
+from collections.abc import Mapping
+
+import numpy as np
+
 SLABS = (
     dict(id="latent", name="latent", res=64, ch=4, arm="L", d=0, attn=0, slots=0, plane=True),
     dict(id="conv_in", name="conv_in", res=64, ch=320, arm="L", d=1, attn=0, slots=1),
@@ -39,3 +43,37 @@ SKIPS = (
 
 SLAB_BY_NAME = {slab["name"]: slab for slab in SLABS}
 SLAB_BY_ID = {slab["id"]: slab for slab in SLABS}
+
+SLABS_PACKED_COLS = 64
+
+
+def _build_slab_offsets() -> tuple[dict[str, int], tuple[int, ...], int]:
+    offsets: dict[str, int] = {}
+    offset_list: list[int] = []
+    cursor = 0
+    for slab in SLABS:
+        offsets[slab["name"]] = cursor
+        offset_list.append(cursor)
+        cursor += int(slab["res"]) * int(slab["res"])
+    return offsets, tuple(offset_list), cursor
+
+
+SLAB_OFFSETS, SLAB_OFFSET_LIST, SLABS_PACKED_ELEMENTS = _build_slab_offsets()
+if SLABS_PACKED_ELEMENTS % SLABS_PACKED_COLS != 0:
+    raise ValueError("Packed slab element count must divide evenly by 64")
+SLABS_PACKED_ROWS = SLABS_PACKED_ELEMENTS // SLABS_PACKED_COLS
+SLABS_PACKED_SHAPE = (SLABS_PACKED_ROWS, SLABS_PACKED_COLS)
+
+
+def pack_slabs(slab_maps: Mapping[str, np.ndarray]) -> np.ndarray:
+    """Concatenate all 18 spatial slab maps in SLABS order into a (468, 64) float32 array."""
+    flat = np.empty((SLABS_PACKED_ELEMENTS,), dtype=np.float32)
+    for slab in SLABS:
+        name = slab["name"]
+        res = int(slab["res"])
+        arr = np.asarray(slab_maps[name], dtype=np.float32)
+        if arr.shape != (res, res):
+            raise ValueError(f"{name}: expected ({res}, {res}), got {arr.shape}")
+        start = SLAB_OFFSETS[name]
+        flat[start : start + res * res] = arr.reshape(-1)
+    return np.ascontiguousarray(flat.reshape(SLABS_PACKED_SHAPE), dtype=np.float32)
