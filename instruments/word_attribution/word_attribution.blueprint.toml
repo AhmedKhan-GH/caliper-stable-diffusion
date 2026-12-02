@@ -1,0 +1,53 @@
+caliper_blueprint = 4
+
+[instrument]
+title = "Word Attribution"
+
+[[source]]
+id = "daam_ranges"
+catalog = "live:daam_ranges"
+history = 64
+
+[[source]]
+id = "eval_meta"
+catalog = "live:eval_meta"
+history = 64
+
+[[state]]
+id = "focus_word"
+title = "Focused Word"
+type = "number"
+default = -1.0
+min = -1.0
+max = 6.0
+
+[[state]]
+id = "hovered_word"
+title = "Hovered Word"
+type = "integer"
+default = -1
+min = -1.0
+max = 6.0
+
+[[panel]]
+id = "word_attribution"
+primitive = "ui"
+title = "Word Attribution"
+bind = { daam_ranges = "daam_ranges", eval_meta = "eval_meta" }
+
+[[program]]
+id = "word_attribution_layers"
+title = "Word Attribution 3-D Layers"
+piece = { from = "workspace", name = "word_attribution_layers", version = 1, hash = "sha256:4d4c7d6af7c674c98632436e67ec43262b8cba3920ecdd78ce6f449c2f6488e3" }
+panel = "word_attribution"
+bind = { daam_ranges = "live:daam_ranges", daam_words = "live:daam_words", x0_full = "live:x0_full" }
+params = { focus_word = { state = "focus_word" }, hovered_word = { state = "hovered_word" } }
+
+[[program]]
+id = "word_attribution_stage"
+title = "Word Attribution Stage"
+piece = { from = "workspace", name = "word_attribution_stage", version = 1, hash = "sha256:87eee37d53ba6ace733108280a6ea6f091197be614a39c1574bed4edeaa90a96" }
+panel = "word_attribution"
+
+[layout]
+panel = "word_attribution"

@@ -1,0 +1,168 @@
+name = "word_attribution_layers"
+version = 1
+description = "Interactive 3-D DAAM word attribution stack with 7 translucent bicubic Jet word planes, bronze drop-guides, and a 512x512 x0 base plinth"
+imports = ["camera@1", "colormap@1", "pick@1"]
+hash = "sha256:4d4c7d6af7c674c98632436e67ec43262b8cba3920ecdd78ce6f449c2f6488e3"
+[[inputs]]
+name = "daam_words"
+kind = "tensor"
+dtype = "f32"
+rank_min = 2
+rank_max = 2
+title = "Stacked 7-Word Cumulative DAAM Maps (448, 64)"
+
+[[inputs]]
+name = "daam_ranges"
+kind = "tensor"
+dtype = "f32"
+rank_min = 2
+rank_max = 2
+title = "Per-Word Token Index and Raw DAAM Min/Max (7, 3)"
+
+[[inputs]]
+name = "x0_full"
+kind = "tensor"
+dtype = "u8"
+rank_min = 3
+rank_max = 3
+title = "Clean-Image x0 Decode (512, 512, 4) RGBA"
+
+[[params]]
+name = "focus_word"
+type = "f32"
+default = -1.0
+min = -1.0
+max = 6.0
+title = "Continuous Word Focus (-1 Overview, 0..6 Word)"
+
+[[params]]
+name = "hovered_word"
+type = "i32"
+default = -1
+min = -1
+max = 6
+title = "Hovered Word Index"
+
+[[resources]]
+id = "word_items"
+kind = "buffer"
+struct = "WordItem"
+fields = ["index: u32"]
+count = 7
+keep = 64
+
+[[resources]]
+id = "daam_maps"
+kind = "buffer"
+element = "f32"
+count = 28672
+keep = 64
+
+[[resources]]
+id = "daam_meta"
+kind = "buffer"
+struct = "WordRange"
+fields = ["token_index: f32", "raw_min: f32", "raw_max: f32", "pad: f32"]
+count = 7
+keep = 64
+
+[[resources]]
+id = "base_image"
+kind = "texture"
+format = "rgba8unorm"
+width = 512
+height = 512
+texels = 262144
+keep = 64
+
+[derive]
+time_ms = 16
+memory_mb = 64
+every = 1
+
+[[derive.passes]]
+entry = "copy_meta"
+workgroups = [1, 1, 1]
+writes = ["daam_meta", "word_items"]
+
+[[derive.passes]]
+entry = "copy_daam"
+workgroups = [112, 1, 1]
+writes = ["daam_maps"]
+
+[[derive.passes]]
+entry = "copy_pixels"
+workgroups = [256, 1, 1]
+writes = ["base_image"]
+
+[draw]
+camera = "orbit"
+frame_ms = 16
+memory_mb = 128
+pick = { resource = "word_items", fields = ["index"] }
+
+[[draw.passes]]
+kind = "render"
+vertex = "plinth_vs"
+fragment = "plinth_fs"
+instances = 1
+vertices = 36
+topology = "triangle_list"
+blend = "opaque"
+depth = "write"
+pick = false
+
+[[draw.passes]]
+kind = "render"
+vertex = "plinth_edge_vs"
+fragment = "line_fs"
+instances = 1
+vertices = 72
+topology = "triangle_list"
+blend = "alpha"
+depth = "test"
+pick = false
+
+[[draw.passes]]
+kind = "render"
+vertex = "drop_guide_vs"
+fragment = "line_fs"
+instances = 7
+vertices = 24
+topology = "triangle_list"
+blend = "alpha"
+depth = "test"
+pick = false
+
+[[draw.passes]]
+kind = "render"
+vertex = "layer_vs"
+fragment = "layer_fs"
+instances = 7
+vertices = 6
+topology = "triangle_list"
+blend = "alpha"
+depth = "test"
+pick = false
+
+[[draw.passes]]
+kind = "render"
+vertex = "layer_edge_vs"
+fragment = "line_fs"
+instances = 7
+vertices = 24
+topology = "triangle_list"
+blend = "alpha"
+depth = "test"
+pick = false
+
+[[draw.passes]]
+kind = "render"
+vertex = "pick_vs"
+fragment = "pick_fs"
+instances = 7
+vertices = 6
+topology = "triangle_list"
+blend = "alpha"
+depth = "write"
+pick = true
