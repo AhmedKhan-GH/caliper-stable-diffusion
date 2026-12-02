@@ -1,7 +1,30 @@
-import torch
-from PIL import Image
+from pathlib import Path
+import subprocess
+import sys
+import warnings
 
-from caliper_diffusion.finetune import image_index, step_generator, to_pixels
+import numpy as np
+from PIL import Image
+import pytest
+import torch
+
+from caliper_diffusion import finetune
+from caliper_diffusion.finetune import (
+    CAPTION,
+    DEFAULT_STEPS,
+    GUIDANCE,
+    LEARNING_RATE,
+    MAX_GRAD_NORM,
+    NORM_EVERY,
+    RANK,
+    format_lora_norms,
+    image_index,
+    pixels_to_photo,
+    resize_rgb_uint8,
+    resolve_data_dir,
+    step_generator,
+    to_pixels,
+)
 
 
 def test_each_epoch_uses_every_photo_once():
@@ -25,3 +48,65 @@ def test_pixels_are_a_512_crop_in_minus_one_to_one():
     assert float(x.max()) <= 1.0 and float(x.min()) >= -1.0
     # 1280 x 820 scales to 799 x 512, so the crop moves only horizontally
     assert crop["top"] == 0 and 0 <= crop["left"] <= 799 - 512
+
+
+def test_training_hyperparameters_are_preserved():
+    assert RANK == 4
+    assert LEARNING_RATE == 1e-4
+    assert MAX_GRAD_NORM == 1.0
+    assert GUIDANCE == 7.5
+    assert NORM_EVERY == 10
+    assert DEFAULT_STEPS == 1000
+    assert CAPTION == "a coral reef, underwater photograph"
+
+
+def test_resolve_data_dir_priority(tmp_path: Path):
+    explicit = tmp_path / "explicit"
+    env_dir = tmp_path / "from-env"
+    assert resolve_data_dir(explicit, env={"CALIPER_SD_NOAA_DIR": str(env_dir)}, root=tmp_path) == explicit
+    assert resolve_data_dir(None, env={"CALIPER_SD_NOAA_DIR": str(env_dir)}, root=tmp_path) == env_dir
+    assert resolve_data_dir(None, env={}, root=tmp_path) == tmp_path / "finetune/data/noaa"
+
+
+def test_resize_rgb_uint8_and_pixels_to_photo_produce_writable_tensors():
+    img = Image.new("RGB", (512, 512), (255, 0, 0))
+    arr_256 = resize_rgb_uint8(img, 256)
+    arr_128 = resize_rgb_uint8(img, 128)
+    assert arr_256.shape == (256, 256, 3) and arr_256.dtype == np.uint8 and arr_256.flags.writeable
+    assert arr_128.shape == (128, 128, 3) and arr_128.dtype == np.uint8 and arr_128.flags.writeable
+    assert tuple(arr_256[0, 0]) == (255, 0, 0)
+
+    pixels = torch.full((3, 512, 512), -1.0, dtype=torch.float32)
+    pixels[0] = 1.0
+    photo = pixels_to_photo(pixels, 128)
+    assert photo.shape == (128, 128, 3) and photo.dtype == np.uint8 and photo.flags.writeable
+    assert tuple(photo[64, 64]) == (255, 0, 0)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _ = torch.from_numpy(arr_256)
+        _ = torch.from_numpy(arr_128)
+        _ = torch.from_numpy(photo)
+    assert caught == []
+
+
+def test_format_lora_norms_packs_groups_by_steps():
+    cols = [[float(g + c) for g in range(32)] for c in range(3)]
+    steps = [0, 10, 20]
+    matrix, steps_row = format_lora_norms(cols, steps)
+    assert matrix.shape == (32, 3) and matrix.dtype == np.float32 and matrix.flags.writeable
+    assert steps_row.shape == (1, 3) and steps_row.dtype == np.float32 and steps_row.flags.writeable
+    assert np.allclose(matrix[:, 2], np.arange(2, 34, dtype=np.float32))
+    assert np.allclose(steps_row[0], [0.0, 10.0, 20.0])
+
+    with pytest.raises(ValueError, match="at least one"):
+        format_lora_norms([], [])
+    with pytest.raises(ValueError, match="same length"):
+        format_lora_norms([[1.0]], [0, 10])
+
+
+def test_finetune_script_is_directly_runnable():
+    script = Path(finetune.__file__).resolve()
+    proc = subprocess.run([sys.executable, str(script), "--help"], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0
+    assert "--steps" in proc.stdout
+    assert "--sample-every" in proc.stdout

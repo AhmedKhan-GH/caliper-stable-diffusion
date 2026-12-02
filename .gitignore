@@ -18,3 +18,4 @@ capture.npz
 attribution/raw.npz
 finetune/data/
 finetune/runs/
+runs/
