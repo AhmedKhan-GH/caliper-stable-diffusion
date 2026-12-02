@@ -32,6 +32,7 @@ dev = ["pytest>=9"]
 
 [project.scripts]
 caliper-diffusion = "caliper_diffusion.capture:main"
+caliper-diffusion-demo = "caliper_diffusion.demo:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/caliper_diffusion"]
