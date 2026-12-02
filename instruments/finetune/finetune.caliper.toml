@@ -1,0 +1,8 @@
+[instrument]
+id = "ai.caliperapp.sd-finetune"
+name = "Fine-Tune"
+version = "0.1.0"
+kind = "blueprint"
+tag = "Demo"
+summary = "Side-by-side LoRA fine-tune and fork comparison showing paired reef samples on one step scrubber, Frobenius LoRA update norms, and a subordinate smoothed loss trace."
+blueprint = "finetune.blueprint.toml"

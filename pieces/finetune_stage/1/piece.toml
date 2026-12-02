@@ -1,0 +1,6 @@
+name = "finetune_stage"
+version = 1
+description = "Single-panel side-by-side LoRA fine-tune and fork comparison view with paired samples on one shared step scrubber, Frobenius LoRA update norms, and a subordinate smoothed loss trace"
+hash = "sha256:9854c842cb40230f3b0a5e6283c6134f19796b152dd395d84334dec31382f32f"
+[ui]
+frame_ms = 16
