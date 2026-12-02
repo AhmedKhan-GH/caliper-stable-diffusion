@@ -51,45 +51,44 @@ def is_model_cached(hub_cache: Path | None = None) -> bool:
     return (hub / f"models--{MODEL.replace('/', '--')}" / "snapshots" / MODEL_REVISION / "model_index.json").exists()
 
 
+DEMO_ID = "stable-diffusion"
+
+
 def _demo_receipt_paths(hub_cache: Path | None = None) -> list[Path]:
     """Return candidate Demo Manager receipt paths for the active install or cache."""
     candidates: list[Path] = []
+    pkg_parent = PACKAGE_ROOT.resolve().parent
     if hub_cache is None:
-        candidates.append(PACKAGE_ROOT.parent / "demo.json")
+        candidates.append(pkg_parent / "demo.json")
         hub_env = os.environ.get("HF_HUB_CACHE")
-        hub = Path(hub_env) if hub_env else None
+        hub = Path(hub_env).resolve() if hub_env else None
         hf_home_env = os.environ.get("HF_HOME")
-        hf_home = Path(hf_home_env) if hf_home_env else None
+        hf_home = Path(hf_home_env).resolve() if hf_home_env else None
     else:
-        hub = Path(hub_cache)
+        hub = Path(hub_cache).resolve()
         hf_home = None
-        if hub.resolve().is_relative_to(PACKAGE_ROOT.parent.resolve()):
-            candidates.append(PACKAGE_ROOT.parent / "demo.json")
+        if hub.is_relative_to(pkg_parent):
+            candidates.append(pkg_parent / "demo.json")
     if hub is not None:
         # Demo Manager sets HF_HOME=<demo>/models/hf and HF_HUB_CACHE=<demo>/models/hf/hub.
-        candidates.append(hub.parent.parent.parent / "demo.json")
-        candidates.append(hub.parent.parent / "demo.json")
-    if hf_home is not None:
+        if hub.name == "hub" and hub.parent.name == "hf" and hub.parent.parent.name == "models":
+            candidates.append(hub.parent.parent.parent / "demo.json")
+        elif hub.name == "hf" and hub.parent.name == "models":
+            candidates.append(hub.parent.parent / "demo.json")
+    if hf_home is not None and hf_home.name == "hf" and hf_home.parent.name == "models":
         candidates.append(hf_home.parent.parent / "demo.json")
     seen: set[Path] = set()
     unique: list[Path] = []
     for path in candidates:
-        if path not in seen:
-            seen.add(path)
-            unique.append(path)
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            unique.append(resolved)
     return unique
 
 
-def _find_demo_receipt(hub_cache: Path | None = None) -> Path | None:
-    """Return the first existing Demo Manager demo.json receipt, if any."""
-    for receipt_path in _demo_receipt_paths(hub_cache):
-        if receipt_path.is_file():
-            return receipt_path
-    return None
-
-
-def _receipt_accepts_model_license(hub_cache: Path | None = None) -> bool:
-    """Return whether a Demo Manager receipt already records acceptance of MODEL_LICENSE."""
+def _load_demo_receipt(hub_cache: Path | None = None) -> tuple[Path, dict] | None:
+    """Return the first valid Demo Manager receipt path and payload for this demo."""
     for receipt_path in _demo_receipt_paths(hub_cache):
         if not receipt_path.is_file():
             continue
@@ -97,11 +96,23 @@ def _receipt_accepts_model_license(hub_cache: Path | None = None) -> bool:
             data = json.loads(receipt_path.read_text())
         except (OSError, ValueError):
             continue
-        if isinstance(data, dict):
-            licenses = data.get("accepted_licenses")
-            if isinstance(licenses, list) and MODEL_LICENSE in licenses:
-                return True
-    return False
+        if not isinstance(data, dict):
+            continue
+        receipt_id = data.get("id")
+        if receipt_id is not None and receipt_id != DEMO_ID:
+            continue
+        return receipt_path, data
+    return None
+
+
+def _receipt_accepts_model_license(hub_cache: Path | None = None) -> bool:
+    """Return whether a Demo Manager receipt already records acceptance of MODEL_LICENSE."""
+    loaded = _load_demo_receipt(hub_cache)
+    if loaded is None:
+        return False
+    _, data = loaded
+    licenses = data.get("accepted_licenses")
+    return isinstance(licenses, list) and MODEL_LICENSE in licenses
 
 
 def ensure_model_license(*, accept_license: bool = False, hub_cache: Path | None = None) -> None:
@@ -130,13 +141,11 @@ def ensure_model_license(*, accept_license: bool = False, hub_cache: Path | None
 
 def mark_demo_models_downloaded() -> None:
     """Record first-run model download completion in a Demo Manager receipt, if present."""
-    receipt_path = _find_demo_receipt()
-    if receipt_path is None or not is_model_cached():
+    loaded = _load_demo_receipt()
+    if loaded is None or not is_model_cached():
         return
+    receipt_path, data = loaded
     try:
-        data = json.loads(receipt_path.read_text())
-        if not isinstance(data, dict):
-            return
         data["models_downloaded"] = True
         licenses = data.get("accepted_licenses")
         if not isinstance(licenses, list):

@@ -252,6 +252,31 @@ def test_ensure_model_license_rejects_unaccepted_or_malformed_demo_receipt(
     with pytest.raises(RuntimeError, match="CreativeML OpenRAIL-M"):
         capture.ensure_model_license(accept_license=False)
 
+    # Rejects receipt belonging to another demo ID.
+    receipt.write_text(json.dumps({"id": "circuit-trace", "accepted_licenses": [capture.MODEL_LICENSE]}))
+    with pytest.raises(RuntimeError, match="CreativeML OpenRAIL-M"):
+        capture.ensure_model_license(accept_license=False)
+
+    # Ignores demo.json above a non-Demo-Manager cache path and resolves relative cache paths.
+    standalone_repo = tmp_path / "standalone" / "repo"
+    standalone_repo.mkdir(parents=True)
+    monkeypatch.setattr(capture, "PACKAGE_ROOT", standalone_repo)
+    untrusted_root = tmp_path / "shared"
+    (untrusted_root / "custom" / "cache").mkdir(parents=True)
+    (untrusted_root / "demo.json").write_text(
+        json.dumps({"id": "stable-diffusion", "accepted_licenses": [capture.MODEL_LICENSE]})
+    )
+    with pytest.raises(RuntimeError, match="CreativeML OpenRAIL-M"):
+        capture.ensure_model_license(accept_license=False, hub_cache=untrusted_root / "custom" / "cache")
+
+    valid_demo = tmp_path / "rel-demo"
+    (valid_demo / "models" / "hf" / "hub").mkdir(parents=True)
+    (valid_demo / "demo.json").write_text(
+        json.dumps({"id": "stable-diffusion", "accepted_licenses": [capture.MODEL_LICENSE]})
+    )
+    monkeypatch.chdir(valid_demo / "models" / "hf")
+    capture.ensure_model_license(accept_license=False, hub_cache=Path("hub"))
+
 
 def test_mark_demo_models_downloaded_updates_demo_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_env(monkeypatch)
