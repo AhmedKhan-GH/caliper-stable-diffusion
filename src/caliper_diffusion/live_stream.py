@@ -489,16 +489,10 @@ class LiveDiffusionStream(AbstractContextManager):
                 if p99 <= p1:
                     p99 = p1 + 1e-6
                 slab_arrays.append((name, slab_2d, p1, p99))
-                if slab_channel_stats is not None and name in slab_channel_stats:
-                    ch = slab_channel_stats[name]
-                    mean_avg = float(np.mean(ch["mean"]))
-                    std_avg = float(np.mean(ch["std"]))
-                    max_peak = float(np.max(ch["max"]))
-                else:
-                    mean_avg = float(np.mean(slab_2d))
-                    std_avg = float(np.std(slab_2d))
-                    max_peak = float(np.max(slab_2d))
-                stats_rows[index] = (p1, p99, mean_avg, std_avg, max_peak, float(spec["res"]))
+                slab_min = float(np.min(slab_2d))
+                slab_max = float(np.max(slab_2d))
+                slab_mean = float(np.mean(slab_2d))
+                stats_rows[index] = (p1, p99, slab_min, slab_max, slab_mean, float(spec["res"]))
             if self._holder is not None:
                 with torch.no_grad():
                     self._holder.slabs_packed.copy_(torch.from_numpy(packed_slabs))

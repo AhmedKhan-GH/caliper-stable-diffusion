@@ -280,14 +280,15 @@ def test_live_stream_delivers_step_by_step_before_subsequent_evaluations(
         assert stats_arr.dtype == np.float32
         for idx, spec in enumerate(SLABS):
             name = spec["name"]
-            p1, p99 = np.percentile(slab_maps[name], [1.0, 99.0])
+            slab_2d = slab_maps[name]
+            p1, p99 = np.percentile(slab_2d, [1.0, 99.0])
             expected_row = np.array(
                 [
                     float(p1),
                     float(p99),
-                    float(np.mean(slab_ch[name]["mean"])),
-                    float(np.mean(slab_ch[name]["std"])),
-                    float(np.max(slab_ch[name]["max"])),
+                    float(np.min(slab_2d)),
+                    float(np.max(slab_2d)),
+                    float(np.mean(slab_2d)),
                     float(spec["res"]),
                 ],
                 dtype=np.float32,

@@ -28,7 +28,7 @@ from caliper_diffusion.app import (
     wait_for_draw_running,
 )
 from caliper_diffusion.architecture import SLABS
-from caliper_diffusion.live_stream import ATTENTION_MODULE_VIEWS, LiveDiffusionStream
+from caliper_diffusion.live_stream import LiveDiffusionStream
 
 _DEFAULT_WORDS = (
     {"index": 1, "text": "a"},
@@ -56,25 +56,19 @@ def _find_caliper_bin() -> Path | None:
 def _synthetic_evaluation(
     rng: np.random.Generator,
     evaluation: int,
-) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray], np.ndarray, np.ndarray]:
+) -> tuple[dict[str, np.ndarray], np.ndarray, np.ndarray]:
     slab_maps: dict[str, np.ndarray] = {}
-    noise_scale = max(0.02, 0.35 * (1.0 - evaluation / 51.0))
+    noise_scale = max(0.05, 0.8 * (1.0 - evaluation / 51.0))
     for idx, spec in enumerate(SLABS):
         res = int(spec["res"])
         yy, xx = np.mgrid[0:res, 0:res].astype(np.float32) / max(res - 1, 1)
         cx = 0.5 + 0.20 * np.sin(evaluation * 0.14 + idx * 0.35)
         cy = 0.5 + 0.20 * np.cos(evaluation * 0.11 + idx * 0.42)
-        blob = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) * (6.0 + 0.25 * idx)) * (1.4 + 0.12 * idx)
-        slab_maps[spec["name"]] = (blob + rng.normal(0.0, noise_scale, size=(res, res))).astype(np.float32)
-
-    attention: dict[str, np.ndarray] = {}
-    for module_path, _ in ATTENTION_MODULE_VIEWS:
-        arr = np.full((12, 16, 16), 0.02, dtype=np.float32)
-        arr[2] = 0.28
-        arr[3] = 0.22
-        arr[9] = 0.16
-        arr[5] = 0.11
-        attention[module_path] = arr
+        scale = 1.0 if int(spec["ch"]) == 4 else (4.0 + 2.8 * idx)
+        blob = np.exp(-((xx - cx) ** 2 + (yy - cy) ** 2) * (6.0 + 0.25 * idx)) * scale
+        slab_maps[spec["name"]] = np.maximum(
+            0.05, blob + 0.3 * scale + rng.normal(0.0, noise_scale, size=(res, res))
+        ).astype(np.float32)
 
     yy, xx = np.mgrid[0:128, 0:128]
     x0_128 = np.zeros((128, 128, 3), dtype=np.uint8)
@@ -82,7 +76,7 @@ def _synthetic_evaluation(
     x0_128[..., 1] = np.clip(80 + yy * 1.0, 0, 255).astype(np.uint8)
     x0_128[..., 2] = np.clip(140 + (127 - yy) * 0.7, 0, 255).astype(np.uint8)
     x0_512 = np.repeat(np.repeat(x0_128, 4, axis=0), 4, axis=1)
-    return slab_maps, attention, x0_128, x0_512
+    return slab_maps, x0_128, x0_512
 
 
 def test_unet_pieces_and_instrument_manifests_contract() -> None:
@@ -109,6 +103,10 @@ def test_unet_pieces_and_instrument_manifests_contract() -> None:
     ui_source = stage_payload["files"]["ui"]
     assert ui_source.startswith("--!strict")
     assert "component_kit" not in ui_source
+    assert "Top prompt cross-attention" not in ui_source
+    assert 'ui.slider("Explode"' not in ui_source
+    assert "Channel L2 norm" in ui_source
+    assert "Follow Live" in ui_source
 
     manifest = tomllib.loads((UNET_INSTRUMENT_DIR / "unet.caliper.toml").read_text(encoding="utf-8"))
     assert manifest["instrument"]["kind"] == "blueprint"
@@ -116,10 +114,13 @@ def test_unet_pieces_and_instrument_manifests_contract() -> None:
 
     bp = tomllib.loads(UNET_BLUEPRINT_PATH.read_text(encoding="utf-8"))
     assert bp["caliper_blueprint"] == 4
+    assert [src["id"] for src in bp["source"]] == ["slabs_packed", "slab_stats", "x0", "eval_meta"]
+    assert [st["id"] for st in bp["state"]] == ["selected_slab", "hovered_slab"]
     assert len(bp["panel"]) == 1
     assert bp["panel"][0]["id"] == "unet"
     assert bp["panel"][0]["primitive"] == "ui"
     assert bp["panel"][0]["title"] == "Model 3D"
+    assert set(bp["panel"][0]["bind"]) == {"slabs_packed", "slab_stats", "x0", "eval_meta"}
     assert [prog["id"] for prog in bp["program"]] == ["unet_slabs", "unet_stage"]
 
 
@@ -170,7 +171,7 @@ def test_unet_view_offline_51_step_synthetic_hidden_caliper(tmp_path: Path) -> N
         valid_tokens=12,
         words=_DEFAULT_WORDS,
         include_slabs=True,
-        include_attention=True,
+        include_attention=False,
         wait_viewer=0.0,
     ) as stream:
         assert stream.server is not None
@@ -197,7 +198,7 @@ def test_unet_view_offline_51_step_synthetic_hidden_caliper(tmp_path: Path) -> N
             stream._warmup_programs()
 
             for eval_idx in range(1, 52):
-                slab_maps, attn, x0_128, x0_512 = _synthetic_evaluation(rng, eval_idx)
+                slab_maps, x0_128, x0_512 = _synthetic_evaluation(rng, eval_idx)
                 stream.publish_evaluation(
                     eval_idx,
                     inference_step=1 if eval_idx <= 2 else eval_idx - 1,
@@ -206,7 +207,6 @@ def test_unet_view_offline_51_step_synthetic_hidden_caliper(tmp_path: Path) -> N
                     x0_128=x0_128,
                     x0_512=x0_512,
                     slab_maps=slab_maps,
-                    attention=attn,
                 )
                 time.sleep(0.01)
 
@@ -220,13 +220,14 @@ def test_unet_view_offline_51_step_synthetic_hidden_caliper(tmp_path: Path) -> N
             report = check_blueprint(session.client, width=1440, height=900, reveal=True)
             assert_clean_blueprint_check(report, max_frame_ms=16.0)
 
-            # Pin a 16x16 cross-attention slab (down2 = index 6) and re-verify clean check + capture.
-            session.client.call("state.set", id="selected_slab", value=6)
-            time.sleep(0.25)
-            report_pinned = check_blueprint(session.client, width=1440, height=900, reveal=True)
-            assert_clean_blueprint_check(report_pinned, max_frame_ms=16.0)
+            # Pin down1 (index 4) and down2 (index 6) and re-verify clean check.
+            for slab_idx in (4, 6):
+                session.client.call("state.set", id="selected_slab", value=slab_idx)
+                time.sleep(0.25)
+                report_pinned = check_blueprint(session.client, width=1440, height=900, reveal=True)
+                assert_clean_blueprint_check(report_pinned, max_frame_ms=16.0)
 
-            # Scrub cursor backward and back to live.
+            # Scrub cursor backward (showing Follow Live + Clear Pin) and back to live.
             session.client.call("cursor.set", step=15)
             time.sleep(0.15)
             report_scrub = check_blueprint(session.client, width=1440, height=900, reveal=True)

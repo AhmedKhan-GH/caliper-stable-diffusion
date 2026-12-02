@@ -2,9 +2,9 @@
 
 -- Stable Diffusion 1.5 U-Net 3-D stage UI piece.
 -- Renders the single Model 3D panel with 18 U-Net slabs (via unet_slabs@1),
--- two-column de-overlapped knee-leader labels, live XYZ orientation gizmo,
--- bottom-left guided x0 preview, continuous evaluation scrub bar, and
--- bottom-right pinned/hovered slab readout card.
+-- two-column de-overlapped knee-leader labels with measured mean channel L2 norms,
+-- live XYZ orientation gizmo, bottom-left 128x128 x0 preview, continuous evaluation
+-- scrub bar, and bottom-right pinned/hovered slab readout card.
 
 local SLAB_COUNT = 18
 local MAX_TILE_CELLS = 4096
@@ -75,28 +75,19 @@ local SLAB_ATTN: { number } = {
 	0, 0, 2, 0, 2, 0, 2, 0, 0, 1, 0, 0, 3, 0, 3, 0, 3, 0,
 }
 
--- Prompt content words for 16x16 cross-attention weight readout (down2 / up1).
-local PROMPT_WORDS: { string } = {
-	"a", "coral", "reef", "underwater", "photograph", "soft", "light",
-}
-local PROMPT_TOKEN_IDX: { number } = {
-	1, 2, 3, 5, 6, 8, 9,
-}
-
 -- Invisible bounding segment anchors so SceneTree bounds encompass the full U-Net AABB
 -- and prevent Orbit near/far clipping without drawing visible pixels or pick IDs.
 local BOUNDS_XS: { number } = { -4.6, 4.6 }
 local BOUNDS_YS: { number } = { -6.8, 3.4 }
 local BOUNDS_ZS: { number } = { -1.8, 1.8 }
 
--- Procedurally computed exact slab layout matching unet_slabs/1/draw.wgsl & site/unet.js.
+-- Procedurally computed exact open-stack slab layout matching unet_slabs/1/draw.wgsl & site/unet.js.
 local SLAB_OFFSETS: { number } = table.create(SLAB_COUNT, 0)
 local SLAB_S: { number } = table.create(SLAB_COUNT, 0.0)
 local SLAB_H: { number } = table.create(SLAB_COUNT, 0.0)
 local SLAB_EX: { number } = table.create(SLAB_COUNT, 0.0)
 local SLAB_EY: { number } = table.create(SLAB_COUNT, 0.0)
-local SLAB_CY: { number } = table.create(SLAB_COUNT, 0.0)
-local SLAB_SY: { number } = table.create(SLAB_COUNT, 0.0)
+local SLAB_BASE_LABELS: { string } = table.create(SLAB_COUNT, "")
 local SLAB_LABELS: { string } = table.create(SLAB_COUNT, "")
 
 do
@@ -116,8 +107,9 @@ do
 		SLAB_S[i] = S64 * (res / 64.0)
 		SLAB_H[i] = if ch == 4 then PLANE_H else (ch / 320.0) * UNIT
 		SLAB_EX[i] = if arm == "L" then -ARM_X elseif arm == "R" then ARM_X else 0.0
-		local tag = if SLAB_ATTN[i] > 0 then "  attn" else ""
-		SLAB_LABELS[i] = string.format("%s  %d·%d²%s", SLAB_NAMES[i], ch, res, tag)
+		local tag = if SLAB_ATTN[i] > 0 then " attn" else ""
+		SLAB_BASE_LABELS[i] = string.format("%s  %d·%d²%s", SLAB_NAMES[i], ch, res, tag)
+		SLAB_LABELS[i] = SLAB_BASE_LABELS[i]
 	end
 
 	local K = math.tan(SPACING_EL) * 0.92
@@ -154,61 +146,9 @@ do
 	for i = 1, SLAB_COUNT do
 		SLAB_EY[i] = level_y[SLAB_RANK[i] + 1] + 3.0
 	end
-
-	local order: { number } = table.create(SLAB_COUNT, 0)
-	for i = 1, SLAB_COUNT do
-		order[i] = i
-	end
-	local function arm_ord(a: string): number
-		if a == "L" then
-			return 0
-		elseif a == "R" then
-			return 1
-		end
-		return 2
-	end
-	table.sort(order, function(a: number, b: number): boolean
-		if SLAB_RANK[a] ~= SLAB_RANK[b] then
-			return SLAB_RANK[a] < SLAB_RANK[b]
-		end
-		return arm_ord(SLAB_ARM[a]) < arm_ord(SLAB_ARM[b])
-	end)
-
-	local function build_col(gap: number, centre: number, dest: { number }): ()
-		local total = gap * (SLAB_COUNT - 1)
-		for i = 1, SLAB_COUNT do
-			total += SLAB_H[i]
-		end
-		local top = centre + total * 0.5
-		for k = 1, SLAB_COUNT do
-			local idx = order[k]
-			dest[idx] = top - SLAB_H[idx] * 0.5
-			top -= SLAB_H[idx] + gap
-		end
-	end
-
-	build_col(0.012, 0.0, SLAB_CY)
-	build_col(0.2, (SLAB_EY[1] + SLAB_EY[10]) * 0.5, SLAB_SY)
 end
 
--- ---- Shared math & formatting helpers ----
-
-local function ease_smooth(x: number): number
-	local c = math.clamp(x, 0.0, 1.0)
-	return c * c * (3.0 - 2.0 * c)
-end
-
-local function slab_world_pos(idx1: number, explode: number): (number, number)
-	local t = math.clamp(explode, 0.0, 1.0)
-	local a = ease_smooth(t / 0.45)
-	local u = math.clamp((t - 0.45) / 0.55, 0.0, 1.0)
-	local bx = ease_smooth(u / 0.65)
-	local by = ease_smooth((u - 0.20) / 0.80)
-	local x = SLAB_EX[idx1] * bx
-	local y0 = SLAB_CY[idx1] + (SLAB_SY[idx1] - SLAB_CY[idx1]) * a
-	local y = y0 + (SLAB_EY[idx1] - y0) * by
-	return x, y
-end
+-- ---- Shared formatting & drawing helpers ----
 
 local function fmt_val(v: number): string
 	local av = math.abs(v)
@@ -218,6 +158,16 @@ local function fmt_val(v: number): string
 		return string.format("%.2f", v)
 	end
 	return string.format("%.3f", v)
+end
+
+local function fmt_label_mean(v: number): string
+	local av = math.abs(v)
+	if av >= 100.0 then
+		return string.format("%.1f", v)
+	elseif av >= 10.0 then
+		return string.format("%.1f", v)
+	end
+	return string.format("%.2f", v)
 end
 
 local function draw_viridis_bar(x: number, y: number, w: number, h: number): ()
@@ -241,7 +191,7 @@ local last_live_poll_frame = -1000
 local settle_frames = 0
 local last_hovered_written = -2
 
--- Cached slab_stats (18 x 6 = 108 numbers)
+-- Cached slab_stats (18 x 6 = 108 numbers): [p1, p99, slab_min, slab_max, slab_mean, res]
 local cached_stats: { number } = table.create(SLAB_COUNT * 6, 0.0)
 local has_stats = false
 
@@ -256,19 +206,12 @@ local has_meta = false
 local cached_x0_tensor: TensorData? = nil
 local has_x0 = false
 
--- Cached Viridis RGBA8 colors for the currently pinned or hovered slab tile
+-- Cached Viridis RGBA8 colors for the currently pinned slab tile
 local cached_tile_slab = -1
 local cached_tile_step = -1
 local cached_tile_res = 0
 local cached_tile_colors: { number } = table.create(MAX_TILE_CELLS, 0)
 local has_tile = false
-
--- Cached top cross-attention prompt word weights (for 16x16 down2 / up1)
-local cached_attn_slab = -1
-local cached_attn_step = -1
-local cached_attn_count = 0
-local cached_attn_labels: { string } = table.create(8, "")
-local cached_attn_weights: { number } = table.create(8, 0.0)
 
 -- Preallocated label layout scratch tables
 type LabelEntry = {
@@ -311,6 +254,19 @@ for k = 1, 6 do
 	}
 end
 
+local function reset_slab_labels(): ()
+	for i = 1, SLAB_COUNT do
+		SLAB_LABELS[i] = SLAB_BASE_LABELS[i]
+	end
+end
+
+local function rebuild_slab_labels(): ()
+	for i = 1, SLAB_COUNT do
+		local mean_v = cached_stats[(i - 1) * 6 + 5]
+		SLAB_LABELS[i] = SLAB_BASE_LABELS[i] .. " · " .. fmt_label_mean(mean_v)
+	end
+end
+
 local function refresh_step_caches(): ()
 	local stats_t = sources.tensor("slab_stats")
 	if stats_t ~= nil and #stats_t.values >= SLAB_COUNT * 6 then
@@ -319,6 +275,7 @@ local function refresh_step_caches(): ()
 			cached_stats[i] = vals[i] or 0.0
 		end
 		has_stats = true
+		rebuild_slab_labels()
 	end
 
 	local meta_t = sources.tensor("eval_meta")
@@ -375,72 +332,6 @@ local function refresh_tile_cache(slab_idx0: number, step_key: number): ()
 	cached_tile_step = step_key
 	cached_tile_res = res
 	has_tile = true
-end
-
-local function refresh_attn_cache(slab_idx0: number, step_key: number): ()
-	if slab_idx0 ~= 6 and slab_idx0 ~= 12 then
-		cached_attn_count = 0
-		return
-	end
-	if cached_attn_slab == slab_idx0 and cached_attn_step == step_key and cached_attn_count > 0 then
-		return
-	end
-	local slot = if slab_idx0 == 6 then "attn_down2" else "attn_up1"
-	local attn_t = sources.tensor(slot)
-	if attn_t == nil then
-		attn_t = sources.tensor("attn_mean")
-	end
-	if attn_t == nil or #attn_t.values < 256 then
-		cached_attn_count = 0
-		return
-	end
-	local vals = attn_t.values
-	local n_tokens = math.floor(#vals / 256)
-	local raw_scores: { { label: string, score: number } } = {}
-	local total = 0.0
-
-	if n_tokens >= 10 then
-		for i = 1, #PROMPT_WORDS do
-			local tok = PROMPT_TOKEN_IDX[i]
-			if tok < n_tokens then
-				local base = tok * 256
-				local sum = 0.0
-				for k = 1, 256 do
-					sum += vals[base + k] or 0.0
-				end
-				local mean_v = sum / 256.0
-				total += mean_v
-				table.insert(raw_scores, { label = PROMPT_WORDS[i], score = mean_v })
-			end
-		end
-	else
-		local first_t = if n_tokens > 2 then 1 else 0
-		local last_t = if n_tokens > 2 then n_tokens - 2 else n_tokens - 1
-		for tok = first_t, last_t do
-			local base = tok * 256
-			local sum = 0.0
-			for k = 1, 256 do
-				sum += vals[base + k] or 0.0
-			end
-			local mean_v = sum / 256.0
-			total += mean_v
-			table.insert(raw_scores, { label = string.format("tok %d", tok), score = mean_v })
-		end
-	end
-
-	table.sort(raw_scores, function(a: { label: string, score: number }, b: { label: string, score: number }): boolean
-		return a.score > b.score
-	end)
-
-	local norm = if total > 1e-9 then 1.0 / total else 1.0
-	local n_out = math.min(4, #raw_scores)
-	for i = 1, n_out do
-		cached_attn_labels[i] = raw_scores[i].label
-		cached_attn_weights[i] = raw_scores[i].score * norm
-	end
-	cached_attn_count = n_out
-	cached_attn_slab = slab_idx0
-	cached_attn_step = step_key
 end
 
 -- ---- Top-right live XYZ orientation gizmo ----
@@ -544,11 +435,52 @@ end
 
 -- ---- Bottom-right pinned/hovered slab readout card ----
 
-local function readout_card_geometry(vp_w: number, vp_h: number, active_slab: number): (number, number, number, number)
-	local card_w = 248.0
-	local has_attn_rows = (active_slab == 6 or active_slab == 12) and cached_attn_count > 0
-	local attn_h = if has_attn_rows then (26.0 + cached_attn_count * 18.0) else 0.0
-	local card_h = 268.0 + attn_h
+local function readout_card_strings(
+	active_slab: number,
+	is_pinned: boolean
+): (string, string, string, string, string, string)
+	local idx1 = active_slab + 1
+	local res = SLAB_RES[idx1]
+	local ch = SLAB_CH[idx1]
+	local title = string.format("%s · %d×%d · %d channels", SLAB_NAMES[idx1], res, res, ch)
+	local step_num = if has_meta and cached_inf_step > 0
+		then cached_inf_step
+		else math.max(1, math.min(50, cached_eval - 1))
+	local sub = string.format("Channel L2 norm · step %d / 50", step_num)
+	local p1 = if has_stats then cached_stats[active_slab * 6 + 1] else 0.0
+	local p99 = if has_stats then cached_stats[active_slab * 6 + 2] else 1.0
+	local slab_min = if has_stats then cached_stats[active_slab * 6 + 3] else 0.0
+	local slab_max = if has_stats then cached_stats[active_slab * 6 + 4] else 0.0
+	local slab_mean = if has_stats then cached_stats[active_slab * 6 + 5] else 0.0
+	local p1_s = fmt_val(p1)
+	local p99_s = fmt_val(p99)
+	local summary = string.format(
+		"Mean %s · range %s to %s (1st–99th pct)",
+		fmt_val(slab_mean),
+		fmt_val(slab_min),
+		fmt_val(slab_max)
+	)
+	local hint = if is_pinned then "Click slab again to release" else "Click slab to pin readout"
+	return title, sub, p1_s, p99_s, summary, hint
+end
+
+local function readout_card_geometry(
+	vp_w: number,
+	vp_h: number,
+	active_slab: number,
+	is_pinned: boolean
+): (number, number, number, number)
+	local title, sub, _, _, summary, hint = readout_card_strings(active_slab, is_pinned)
+	local pad = 12.0
+	local max_tw = math.max(
+		ui.text_width(title, false),
+		ui.text_width(sub, false),
+		ui.text_width(summary, false),
+		ui.text_width(hint, false)
+	)
+	local card_w = math.max(256.0, math.ceil(max_tw + pad * 2.0 + 4.0))
+	local tile_h = if is_pinned then 138.0 else 0.0
+	local card_h = 124.0 + tile_h
 	local card_x = vp_w - card_w - 16.0
 	local card_y = math.max(114.0, vp_h - card_h - 14.0)
 	return card_x, card_y, card_w, card_h
@@ -559,7 +491,9 @@ local function draw_readout_card(vp_w: number, vp_h: number, active_slab: number
 		return
 	end
 	local idx1 = active_slab + 1
-	local card_x, card_y, card_w, card_h = readout_card_geometry(vp_w, vp_h, active_slab)
+	local res = SLAB_RES[idx1]
+	local title, sub, p1_s, p99_s, summary, hint = readout_card_strings(active_slab, is_pinned)
+	local card_x, card_y, card_w, card_h = readout_card_geometry(vp_w, vp_h, active_slab, is_pinned)
 	local pad = 12.0
 	local inner_w = card_w - pad * 2.0
 	local border_col = if is_pinned then COL_BRONZE else COL_BORDER
@@ -568,89 +502,56 @@ local function draw_readout_card(vp_w: number, vp_h: number, active_slab: number
 	scene.draw_rect(card_x, card_y, card_w, card_h, border_col, if is_pinned then 1.5 else 1.0)
 
 	local cur_y = card_y + 10.0
-	local title = SLAB_NAMES[idx1]
-	local badge = if is_pinned then "PINNED" else "HOVER"
-	local badge_w = ui.text_width(badge, true)
 	scene.draw_text(card_x + pad, cur_y, title, if is_pinned then COL_BRONZE else COL_TEXT_BRIGHT, false)
-	scene.draw_text(card_x + card_w - pad - badge_w, cur_y, badge, if is_pinned then COL_BRONZE else COL_TEXT_FAINT, true)
 	cur_y += 18.0
 
-	local res = SLAB_RES[idx1]
-	local ch = SLAB_CH[idx1]
-	local attn_n = SLAB_ATTN[idx1]
-	local sub = if attn_n > 0
-		then string.format("%d ch · %d×%d · %d× attn", ch, res, res, attn_n)
-		else string.format("%d ch · %d×%d", ch, res, res)
 	scene.draw_text(card_x + pad, cur_y, sub, COL_TEXT_MUTED, false)
 	cur_y += 20.0
 
-	-- Crisp res x res Viridis heatmap tile drawn via scene.draw_rect_filled cells.
-	local tile_size = 128.0
-	local tile_x = card_x + math.floor((card_w - tile_size) * 0.5)
-	local tile_y = cur_y
-	scene.draw_rect_filled(tile_x, tile_y, tile_size, tile_size, COL_BG_SUBTLE)
-	if has_tile and cached_tile_slab == active_slab and cached_tile_res == res then
-		local cell = tile_size / res
-		local draw_sz = cell + 0.35
-		for r = 0, res - 1 do
-			local cy = tile_y + r * cell
-			local row_base = r * res
-			for c = 0, res - 1 do
-				local col_u32 = cached_tile_colors[row_base + c + 1]
-				scene.draw_rect_filled(tile_x + c * cell, cy, draw_sz, draw_sz, col_u32)
+	if is_pinned then
+		-- Enlarged res x res Viridis heatmap tile drawn via scene.draw_rect_filled cells.
+		local tile_size = 128.0
+		local tile_x = card_x + math.floor((card_w - tile_size) * 0.5)
+		local tile_y = cur_y
+		scene.draw_rect_filled(tile_x, tile_y, tile_size, tile_size, COL_BG_SUBTLE)
+		if has_tile and cached_tile_slab == active_slab and cached_tile_res == res then
+			local cell = tile_size / res
+			local draw_sz = cell + 0.35
+			for r = 0, res - 1 do
+				local cy = tile_y + r * cell
+				local row_base = r * res
+				for c = 0, res - 1 do
+					local col_u32 = cached_tile_colors[row_base + c + 1]
+					scene.draw_rect_filled(tile_x + c * cell, cy, draw_sz, draw_sz, col_u32)
+				end
 			end
+		else
+			local msg = "Awaiting activations"
+			local mw = ui.text_width(msg, false)
+			scene.draw_text(
+				tile_x + (tile_size - mw) * 0.5,
+				tile_y + tile_size * 0.5 - 7.0,
+				msg,
+				COL_TEXT_FAINT,
+				false
+			)
 		end
-	else
-		local msg = "Awaiting activations"
-		local mw = ui.text_width(msg, false)
-		scene.draw_text(tile_x + (tile_size - mw) * 0.5, tile_y + tile_size * 0.5 - 7.0, msg, COL_TEXT_FAINT, false)
+		scene.draw_rect(tile_x, tile_y, tile_size, tile_size, COL_BRONZE_DIM, 1.0)
+		cur_y = tile_y + tile_size + 10.0
 	end
-	scene.draw_rect(tile_x, tile_y, tile_size, tile_size, if is_pinned then COL_BRONZE_DIM else COL_BORDER, 1.0)
-	cur_y = tile_y + tile_size + 10.0
 
 	-- Viridis scale bar with p1 .. p99 endpoints.
 	draw_viridis_bar(card_x + pad, cur_y, inner_w, 8.0)
 	cur_y += 12.0
 
-	local p1 = if has_stats then cached_stats[active_slab * 6 + 1] else 0.0
-	local p99 = if has_stats then cached_stats[active_slab * 6 + 2] else 1.0
-	local mean_v = if has_stats then cached_stats[active_slab * 6 + 3] else 0.0
-	local std_v = if has_stats then cached_stats[active_slab * 6 + 4] else 0.0
-	local max_v = if has_stats then cached_stats[active_slab * 6 + 5] else 0.0
-
-	local p1_s = "p1 " .. fmt_val(p1)
-	local p99_s = "p99 " .. fmt_val(p99)
 	local p99_w = ui.text_width(p99_s, true)
 	scene.draw_text(card_x + pad, cur_y, p1_s, COL_TEXT_MUTED, true)
 	scene.draw_text(card_x + card_w - pad - p99_w, cur_y, p99_s, COL_TEXT_MUTED, true)
 	cur_y += 18.0
 
-	local stats_line = string.format("μ %s  σ %s  max %s", fmt_val(mean_v), fmt_val(std_v), fmt_val(max_v))
-	scene.draw_text(card_x + pad, cur_y, stats_line, COL_TEXT_ATTN, true)
+	scene.draw_text(card_x + pad, cur_y, summary, COL_TEXT_ATTN, false)
 	cur_y += 18.0
 
-	-- Cross-attention word weights when 16x16 cross-attention block (down2 / up1) is selected.
-	if (active_slab == 6 or active_slab == 12) and cached_attn_count > 0 then
-		scene.draw_line(card_x + pad, cur_y, card_x + card_w - pad, cur_y, COL_BORDER_SOFT, 1.0)
-		cur_y += 6.0
-		scene.draw_text(card_x + pad, cur_y, "Top prompt cross-attention", COL_TEXT_MUTED, false)
-		cur_y += 18.0
-		local bar_x = card_x + pad + 78.0
-		local bar_w = inner_w - 118.0
-		for i = 1, cached_attn_count do
-			local word = cached_attn_labels[i]
-			local wt = math.clamp(cached_attn_weights[i], 0.0, 1.0)
-			local pct = string.format("%.2f", wt)
-			local pct_w = ui.text_width(pct, true)
-			scene.draw_text(card_x + pad, cur_y, word, COL_TEXT_ATTN, false)
-			scene.draw_rect_filled(bar_x, cur_y + 4.0, bar_w, 6.0, COL_TRACK_BG)
-			scene.draw_rect_filled(bar_x, cur_y + 4.0, math.max(2.0, bar_w * math.min(wt * 2.5, 1.0)), 6.0, COL_BRONZE)
-			scene.draw_text(card_x + card_w - pad - pct_w, cur_y, pct, COL_TEXT_MUTED, true)
-			cur_y += 18.0
-		end
-	end
-
-	local hint = if is_pinned then "Click slab again to release" else "Click slab to pin readout"
 	scene.draw_text(card_x + pad, cur_y + 2.0, hint, COL_TEXT_FAINT, false)
 end
 
@@ -659,7 +560,6 @@ end
 local function draw_labels(
 	vp_w: number,
 	vp_h: number,
-	explode: number,
 	selected_slab: number,
 	hovered_slab: number,
 	gz_left: number,
@@ -678,11 +578,12 @@ local function draw_labels(
 
 	for i = 1, SLAB_COUNT do
 		local idx0 = i - 1
-		local cx, cy = slab_world_pos(i, explode)
+		local cx = SLAB_EX[i]
+		local cy = SLAB_EY[i]
 		local hs = SLAB_S[i] * 0.5
 		local hh = SLAB_H[i] * 0.5
 
-		if SLAB_ARM[i] == "M" and explode >= 0.6 then
+		if SLAB_ARM[i] == "M" then
 			local best_x, best_y = scene.world_to_pixels(cx - hs, cy - hh, -hs)
 			local x2, y2 = scene.world_to_pixels(cx + hs, cy - hh, -hs)
 			if y2 > best_y then
@@ -748,7 +649,7 @@ local function draw_labels(
 			end
 		end
 
-		local col_x = if is_left then (ext_x - 32.0) else (ext_x + 32.0)
+		local col_x = if is_left then (ext_x - 32.0) else (ext_x + 30.0)
 		if is_left then
 			local min_col_x = max_w + 18.0
 			if col_x < min_col_x then
@@ -769,8 +670,19 @@ local function draw_labels(
 		end
 
 		local bot_limit = vp_h - lh - 10.0
-		if not is_left and has_card and (col_x + 8.0 + max_w > card_left - 10.0) then
-			bot_limit = math.min(bot_limit, card_top - lh - 12.0)
+		-- Only clamp bottom vertically if a lower right-column label cannot fit left of the readout card.
+		if not is_left and has_card then
+			local blocked_by_card = false
+			for k = 1, #entries do
+				local e = entries[k]
+				if e.ay + lh * 0.5 > card_top - 10.0 and (e.ax + 24.0 + e.w > card_left - 12.0) then
+					blocked_by_card = true
+					break
+				end
+			end
+			if blocked_by_card then
+				bot_limit = math.min(bot_limit, card_top - lh - 12.0)
+			end
 		end
 
 		local prev_y = top_limit - gap
@@ -799,15 +711,25 @@ local function draw_labels(
 				else COL_TEXT_MUTED
 			local line_col = if is_active then COL_BRONZE else COL_LEADER
 
-			local tx = if is_left then (col_x - 8.0 - e.w) else (col_x + 8.0)
-			tx = math.clamp(tx, 8.0, math.max(8.0, vp_w - e.w - 8.0))
 			local ty = math.clamp(e.y - lh * 0.5, 4.0, math.max(4.0, vp_h - lh - 4.0))
+			local row_col_x = col_x
+			if not is_left and has_card and (ty + lh > card_top - 8.0) and (row_col_x + 8.0 + e.w > card_left - 12.0) then
+				row_col_x = math.max(e.ax + 16.0, card_left - 12.0 - e.w - 8.0)
+			end
+
+			local tx = if is_left then (row_col_x - 8.0 - e.w) else (row_col_x + 8.0)
+			tx = math.clamp(tx, 8.0, math.max(8.0, vp_w - e.w - 8.0))
 
 			local start_x = if is_left then (e.ax - 4.0) else (e.ax + 4.0)
-			local knee_x = if is_left then (col_x + 12.0) else (col_x - 12.0)
+			local knee_x = if is_left then (row_col_x + 12.0) else (row_col_x - 12.0)
+			if not is_left and knee_x < start_x then
+				knee_x = start_x
+			elseif is_left and knee_x > start_x then
+				knee_x = start_x
+			end
 			local mid_y = ty + lh * 0.5
 			scene.draw_line(start_x, e.ay, knee_x, mid_y, line_col, if is_active then 1.4 else 1.0)
-			scene.draw_line(knee_x, mid_y, col_x, mid_y, line_col, if is_active then 1.4 else 1.0)
+			scene.draw_line(knee_x, mid_y, row_col_x, mid_y, line_col, if is_active then 1.4 else 1.0)
 			scene.draw_text(tx, ty, SLAB_LABELS[i1], text_col, false)
 
 			label_hit_x[i1] = tx - 3.0
@@ -939,9 +861,6 @@ return {
 			then math.clamp(math.floor(raw_hov + 0.5), -1, SLAB_COUNT - 1)
 			else -1
 
-		local raw_exp = state.get("explode")
-		local explode = if type(raw_exp) == "number" then math.clamp(raw_exp, 0.0, 1.0) else 1.0
-
 		local cur = cursor.get()
 
 		-- Detect run reset or step change and refresh cached tensors lazily.
@@ -950,15 +869,17 @@ return {
 			has_meta = false
 			has_x0 = false
 			has_tile = false
-			cached_attn_count = 0
+			cached_tile_step = -1
 			last_seen_step = -1
 			settle_frames = 3
+			reset_slab_labels()
 		end
 
 		local step_key = if cur.step > 0 then cur.step else cur.latest
 		if step_key ~= last_seen_step or cur.latest ~= last_seen_latest then
 			last_seen_step = step_key
 			last_seen_latest = cur.latest
+			cached_tile_step = -1
 			settle_frames = 2
 		end
 
@@ -969,20 +890,21 @@ return {
 		if need_refresh then
 			if settle_frames > 0 then
 				settle_frames -= 1
+				cached_tile_step = -1
 			end
 			last_live_poll_frame = ctx.frame
 			refresh_step_caches()
 		end
 
 		local avail_w, avail_h = ui.avail_size()
-		local footer_h = 132.0
+		local footer_h = 136.0
 		local stage_w = math.max(320.0, avail_w)
 		local stage_h = math.max(260.0, avail_h - footer_h - 8.0)
 
-		-- Draw bottom docked strip first so button/slider edits flush to unet_slabs on the same frame
+		-- Draw bottom docked strip first so button edits flush to unet_slabs on the same frame
 		-- and scene.finish() (which warms Metal PSOs on frame 1) executes at the end of draw().
 		ui.set_cursor_pos(0.0, stage_h + 8.0)
-		local x0_size = 124.0
+		local x0_size = 128.0
 		ui.group(function()
 			local x0_img = cached_x0_tensor
 			if has_x0 and x0_img ~= nil then
@@ -1010,34 +932,35 @@ return {
 		ui.group(function()
 			draw_scrub_canvas(right_w, 84.0, cur)
 			ui.spacing()
-			local live_lbl = if cur.live then "Live" else "Go Live"
-			if ui.button(live_lbl, 72.0, 26.0) then
-				cursor.follow()
-			end
-			ui.same_line(0.0, 12.0)
-			ui.set_next_width(140.0)
-			local next_exp, exp_changed = ui.slider("Explode", explode, 0.0, 1.0, { format = "%.2f" })
-			if exp_changed then
-				explode = math.clamp(next_exp, 0.0, 1.0)
-				state.set("explode", explode)
+			local has_row_btn = false
+			if not cur.live then
+				if ui.button("Follow Live", 96.0, 26.0) then
+					cursor.follow()
+				end
+				has_row_btn = true
 			end
 			if selected_slab >= 0 then
-				ui.same_line(0.0, 12.0)
-				if ui.button("Clear Pin", 78.0, 26.0) then
+				if has_row_btn then
+					ui.same_line(0.0, 12.0)
+				end
+				if ui.button("Clear Pin", 82.0, 26.0) then
 					selected_slab = -1
 					state.set("selected_slab", -1)
 					picks.select({ clear = true })
 				end
+				has_row_btn = true
 			end
-			ui.same_line(0.0, 14.0)
+			if has_row_btn then
+				ui.same_line(0.0, 14.0)
+			end
 			ui.text_muted("Bold frame: cross-attention · Bronze: selected · Drag to orbit")
 		end)
 
-		-- Refresh active slab readout caches after any Clear Pin click above.
-		local active_slab = if selected_slab >= 0 then selected_slab else hovered_slab
-		if active_slab >= 0 then
-			refresh_tile_cache(active_slab, step_key)
-			refresh_attn_cache(active_slab, step_key)
+		-- Refresh pinned slab tile cache after any Clear Pin click above.
+		local is_pinned = selected_slab >= 0
+		local active_slab = if is_pinned then selected_slab else hovered_slab
+		if is_pinned then
+			refresh_tile_cache(selected_slab, step_key)
 		end
 
 		-- Primary 3-D U-Net viewport at top (azimuth 114 deg faces front-left +Z/-X matching site/unet.js -24 deg).
@@ -1061,20 +984,25 @@ return {
 				width = 1.0,
 			})
 
-			scene.draw_text(16.0, 12.0, "Stable Diffusion 1.5 U-Net  ·  18 slabs  ·  12 skips", COL_TEXT_ATTN, false)
+			scene.draw_text(
+				16.0,
+				12.0,
+				"Stable Diffusion 1.5 U-Net · Channel L2 norm across 18 slabs and 12 skips",
+				COL_TEXT_ATTN,
+				false
+			)
 
 			local gz_left, gz_bottom = draw_gizmo(stage_w)
 
 			local has_card = active_slab >= 0
 			local card_x, card_y = 0.0, 0.0
 			if has_card then
-				card_x, card_y = readout_card_geometry(stage_w, stage_h, active_slab)
+				card_x, card_y = readout_card_geometry(stage_w, stage_h, active_slab, is_pinned)
 			end
 
 			draw_labels(
 				stage_w,
 				stage_h,
-				explode,
 				selected_slab,
 				hovered_slab,
 				gz_left,
@@ -1085,7 +1013,7 @@ return {
 			)
 
 			if has_card then
-				draw_readout_card(stage_w, stage_h, active_slab, selected_slab >= 0)
+				draw_readout_card(stage_w, stage_h, active_slab, is_pinned)
 			end
 
 			local inp = scene.finish()
