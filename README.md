@@ -15,7 +15,8 @@ The download needs no Hugging Face account or token.
 
 The demo code uses the `Apache-2.0` license in `LICENSE`.
 The Stable Diffusion 1.5 weights use the [CreativeML OpenRAIL-M](https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/blob/main/LICENSE) license.
-You must accept the model license on install and before the first-run download.
+You accept the model license when you install the demo through Demo Manager.
+Standalone checkouts require license acceptance before the first-run download.
 
 ## Demo Manager Installation
 
@@ -59,7 +60,7 @@ Demo Manager stores all files for this demo in `~/Library/Application Support/Ca
 That directory contains `repo/`, `venv/`, `models/hf/`, `env.sh`, and `demo.json`.
 
 The `caliper demo install` step installs only the repository and Python dependencies.
-On the first run, `caliper-diffusion` checks Metal first, confirms `CreativeML OpenRAIL-M` acceptance, and downloads the `2.7 GB` fp16 checkpoint into `models/hf/`.
+On the first run, `caliper-diffusion` checks Metal, reads license acceptance from `demo.json`, and downloads the `2.7 GB` fp16 weights into `models/hf/`.
 Direct calls to `venv/bin/caliper-diffusion` also detect `demo.json` and cache weights inside `models/hf/`.
 As a result, `caliper demo remove stable-diffusion` reclaims all downloaded weights.
 
@@ -73,7 +74,7 @@ caliper-diffusion --output "$HOME/caliper-sd-capture"
 ```
 
 You can also invoke `"$HOME/Library/Application Support/Caliper/demos/stable-diffusion/venv/bin/caliper-diffusion"` directly without `env.sh`.
-Pass `--accept-license` for non-interactive runs before the model is in the cache.
+For standalone checkouts without `demo.json`, pass `--accept-license` for non-interactive runs before the model is in the cache.
 The command refuses an output folder that already contains capture files.
 
 The command checks Metal before any model download.

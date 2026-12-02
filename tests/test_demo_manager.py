@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from caliper_diffusion import attribution, capture
+from caliper_diffusion import attribution, capture, finetune
 
 _ENV_KEYS = (
     "HF_HOME",
@@ -174,6 +174,85 @@ def test_ensure_model_license_tty_prompt_accept_and_decline(
         capture.ensure_model_license(accept_license=False, hub_cache=hub)
 
 
+def test_ensure_model_license_honors_demo_receipt_via_package_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _clear_env(monkeypatch)
+    demo_dir = tmp_path / "demo"
+    (demo_dir / "repo").mkdir(parents=True)
+    (demo_dir / "demo.json").write_text(
+        json.dumps({"id": "stable-diffusion", "accepted_licenses": ["Apache-2.0", capture.MODEL_LICENSE]})
+    )
+    hub = demo_dir / "models" / "hf" / "hub"
+    monkeypatch.setattr(capture, "PACKAGE_ROOT", demo_dir / "repo")
+    monkeypatch.setenv("HF_HUB_CACHE", str(hub))
+
+    # Non-TTY succeeds without --accept-license.
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    capture.ensure_model_license(accept_license=False)
+    err = capsys.readouterr().err
+    assert "Downloading" in err
+    assert capture.MODEL_LICENSE in err
+
+    # TTY does not prompt twice (would fail if it read "n\n").
+    monkeypatch.setattr(sys, "stdin", _TtyInput("n\n"))
+    capture.ensure_model_license(accept_license=False)
+    err = capsys.readouterr().err
+    assert "Accept " not in err
+    assert "Downloading" in err
+
+
+def test_ensure_model_license_honors_demo_receipt_via_hub_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _clear_env(monkeypatch)
+    standalone_repo = tmp_path / "standalone" / "repo"
+    standalone_repo.mkdir(parents=True)
+    monkeypatch.setattr(capture, "PACKAGE_ROOT", standalone_repo)
+
+    demo_dir = tmp_path / "demo"
+    demo_dir.mkdir(parents=True)
+    (demo_dir / "demo.json").write_text(
+        json.dumps({"id": "stable-diffusion", "accepted_licenses": [capture.MODEL_LICENSE]})
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    # Explicit hub_cache under <demo>/models/hf/hub.
+    hub = demo_dir / "models" / "hf" / "hub"
+    capture.ensure_model_license(accept_license=False, hub_cache=hub)
+    assert "Downloading" in capsys.readouterr().err
+
+    # Explicit hub_cache at <demo>/models/hf.
+    capture.ensure_model_license(accept_license=False, hub_cache=demo_dir / "models" / "hf")
+    assert "Downloading" in capsys.readouterr().err
+
+    # Via HF_HUB_CACHE environment variable when hub_cache is omitted.
+    monkeypatch.setenv("HF_HUB_CACHE", str(hub))
+    capture.ensure_model_license(accept_license=False)
+    assert "Downloading" in capsys.readouterr().err
+
+
+def test_ensure_model_license_rejects_unaccepted_or_malformed_demo_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_env(monkeypatch)
+    demo_dir = tmp_path / "demo"
+    (demo_dir / "repo").mkdir(parents=True)
+    receipt = demo_dir / "demo.json"
+    hub = demo_dir / "models" / "hf" / "hub"
+    monkeypatch.setattr(capture, "PACKAGE_ROOT", demo_dir / "repo")
+    monkeypatch.setenv("HF_HUB_CACHE", str(hub))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+
+    receipt.write_text(json.dumps({"id": "stable-diffusion", "accepted_licenses": ["Apache-2.0"]}))
+    with pytest.raises(RuntimeError, match="CreativeML OpenRAIL-M"):
+        capture.ensure_model_license(accept_license=False)
+
+    receipt.write_text("{not valid json")
+    with pytest.raises(RuntimeError, match="CreativeML OpenRAIL-M"):
+        capture.ensure_model_license(accept_license=False)
+
+
 def test_mark_demo_models_downloaded_updates_demo_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_env(monkeypatch)
     demo_dir = tmp_path / "demo"
@@ -196,6 +275,46 @@ def test_mark_demo_models_downloaded_updates_demo_json(tmp_path: Path, monkeypat
     assert updated["models_downloaded"] is True
     assert updated["accepted_licenses"] == [capture.MODEL_LICENSE]
     assert not (demo_dir / "demo.json.tmp").exists()
+
+
+def test_mark_demo_models_downloaded_finds_receipt_via_hf_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_env(monkeypatch)
+    standalone_repo = tmp_path / "standalone" / "repo"
+    standalone_repo.mkdir(parents=True)
+    demo_dir = tmp_path / "demo"
+    demo_dir.mkdir(parents=True)
+    receipt = demo_dir / "demo.json"
+    receipt.write_text(json.dumps({"id": "stable-diffusion", "models_downloaded": False, "accepted_licenses": []}))
+    hub = demo_dir / "models" / "hf" / "hub"
+    _create_cached_model(hub)
+
+    monkeypatch.setattr(capture, "PACKAGE_ROOT", standalone_repo)
+    monkeypatch.setenv("HF_HUB_CACHE", str(hub))
+
+    capture.mark_demo_models_downloaded()
+    updated = json.loads(receipt.read_text())
+    assert updated["models_downloaded"] is True
+    assert updated["accepted_licenses"] == [capture.MODEL_LICENSE]
+
+
+def test_finetune_checks_training_data_before_model_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _clear_env(monkeypatch)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    missing_data = tmp_path / "missing-noaa"
+    monkeypatch.setenv("CALIPER_RUN_DIR", str(run_dir))
+    monkeypatch.setattr(finetune, "ROOT", tmp_path)
+
+    def unexpected_license(*args, **kwargs):
+        pytest.fail("Model license check ran before training data check")
+
+    monkeypatch.setattr(finetune, "ensure_model_license", unexpected_license)
+    with pytest.raises(FileNotFoundError, match="noaa-photos.json"):
+        finetune.main(["--data", str(missing_data), "--steps", "1"])
 
 
 def test_capture_main_forwards_output_and_accept_license(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
