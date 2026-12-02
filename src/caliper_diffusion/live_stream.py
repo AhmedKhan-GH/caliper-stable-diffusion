@@ -388,22 +388,38 @@ class LiveDiffusionStream(AbstractContextManager):
         if already_running:
             print(self.server.url, flush=True)
 
-        if self.include_slabs:
+        if self.include_slabs or self.include_daam:
             device = torch.device("mps") if torch.backends.mps.is_available() else torch.device("cpu")
+            include_slabs = self.include_slabs
+            include_daam = self.include_daam
+            num_words = max(1, len(self.word_labels))
 
-            class _SlabTensorHolder(torch.nn.Module):
+            class _StreamTensorHolder(torch.nn.Module):
                 def __init__(self) -> None:
                     super().__init__()
-                    self.register_buffer(
-                        "slabs_packed",
-                        torch.zeros(SLABS_PACKED_SHAPE, dtype=torch.float32, device=device),
-                    )
-                    self.register_buffer(
-                        "slab_stats",
-                        torch.zeros((len(SLABS), 6), dtype=torch.float32, device=device),
-                    )
+                    if include_slabs:
+                        self.register_buffer(
+                            "slabs_packed",
+                            torch.zeros(SLABS_PACKED_SHAPE, dtype=torch.float32, device=device),
+                        )
+                        self.register_buffer(
+                            "slab_stats",
+                            torch.zeros((len(SLABS), 6), dtype=torch.float32, device=device),
+                        )
+                    if include_daam:
+                        self.register_buffer(
+                            "daam_words",
+                            torch.zeros((num_words * 64, 64), dtype=torch.float32, device=device),
+                        )
+                        self.register_buffer(
+                            "daam_ranges",
+                            torch.zeros((num_words, 3), dtype=torch.float32, device=device),
+                        )
+                        x0_rgba = torch.zeros((512, 512, 4), dtype=torch.uint8, device=device)
+                        x0_rgba[..., 3].fill_(255)
+                        self.register_buffer("x0_full", x0_rgba)
 
-            self._holder = _SlabTensorHolder()
+            self._holder = _StreamTensorHolder()
             self._watch = caliper.watch(
                 self._holder,
                 optimizer=None,
@@ -493,10 +509,56 @@ class LiveDiffusionStream(AbstractContextManager):
                 slab_max = float(np.max(slab_2d))
                 slab_mean = float(np.mean(slab_2d))
                 stats_rows[index] = (p1, p99, slab_min, slab_max, slab_mean, float(spec["res"]))
-            if self._holder is not None:
-                with torch.no_grad():
+        x0_small = _writable_array(x0_128, np.uint8)
+        x0_big = _writable_array(x0_512, np.uint8)
+        if x0_small.shape != (128, 128, 3):
+            raise ValueError(f"x0 must have shape (128, 128, 3), got {x0_small.shape}")
+        if x0_big.shape != (512, 512, 3):
+            raise ValueError(f"x0_full must have shape (512, 512, 3), got {x0_big.shape}")
+
+        words_2d: np.ndarray | None = None
+        ranges: np.ndarray | None = None
+        if daam_words_3d is not None:
+            words_3d = _writable_array(daam_words_3d, np.float32)
+            if words_3d.ndim != 3 or words_3d.shape[1:] != (64, 64):
+                raise ValueError(f"daam_words_3d must have shape (W, 64, 64), got {words_3d.shape}")
+            num_words = words_3d.shape[0]
+            words_2d = _writable_array(words_3d.reshape(num_words * 64, 64), np.float32)
+            if daam_word_indices is not None:
+                indices = [int(i) for i in daam_word_indices]
+            elif len(self.word_indices) == num_words:
+                indices = list(self.word_indices)
+            else:
+                indices = list(range(num_words))
+            ranges = np.zeros((num_words, 3), dtype=np.float32)
+            for idx in range(num_words):
+                ranges[idx] = (float(indices[idx]), float(words_3d[idx].min()), float(words_3d[idx].max()))
+
+        if self._holder is not None:
+            with torch.no_grad():
+                if (
+                    packed_slabs is not None
+                    and stats_rows is not None
+                    and hasattr(self._holder, "slabs_packed")
+                    and hasattr(self._holder, "slab_stats")
+                ):
                     self._holder.slabs_packed.copy_(torch.from_numpy(packed_slabs))
                     self._holder.slab_stats.copy_(torch.from_numpy(stats_rows))
+                if hasattr(self._holder, "x0_full"):
+                    x0_rgba = np.empty((512, 512, 4), dtype=np.uint8)
+                    x0_rgba[..., :3] = x0_big
+                    x0_rgba[..., 3] = 255
+                    self._holder.x0_full.copy_(torch.from_numpy(x0_rgba))
+                if (
+                    words_2d is not None
+                    and ranges is not None
+                    and hasattr(self._holder, "daam_words")
+                    and hasattr(self._holder, "daam_ranges")
+                    and tuple(self._holder.daam_words.shape) == words_2d.shape
+                    and tuple(self._holder.daam_ranges.shape) == ranges.shape
+                ):
+                    self._holder.daam_words.copy_(torch.from_numpy(words_2d))
+                    self._holder.daam_ranges.copy_(torch.from_numpy(ranges))
 
         caliper.step(step_index)
         if self._stop_requested:
@@ -534,12 +596,6 @@ class LiveDiffusionStream(AbstractContextManager):
                     mean_2d = _writable_array(mean_3d.reshape(self.valid_tokens * 16, 16), np.float32)
                     caliper.show(torch.from_numpy(mean_2d), name="attn/mean", cmap="viridis", rate=0)
 
-            x0_small = _writable_array(x0_128, np.uint8)
-            x0_big = _writable_array(x0_512, np.uint8)
-            if x0_small.shape != (128, 128, 3):
-                raise ValueError(f"x0 must have shape (128, 128, 3), got {x0_small.shape}")
-            if x0_big.shape != (512, 512, 3):
-                raise ValueError(f"x0_full must have shape (512, 512, 3), got {x0_big.shape}")
             caliper.show(torch.from_numpy(x0_small), name="x0", rate=0)
             caliper.show(torch.from_numpy(x0_big), name="x0_full", rate=0)
 
@@ -550,22 +606,8 @@ class LiveDiffusionStream(AbstractContextManager):
             caliper.show(torch.from_numpy(meta), name="eval_meta", rate=0)
             caliper.series(float(timestep), name="timestep")
 
-            if daam_words_3d is not None:
-                words_3d = _writable_array(daam_words_3d, np.float32)
-                if words_3d.ndim != 3 or words_3d.shape[1:] != (64, 64):
-                    raise ValueError(f"daam_words_3d must have shape (W, 64, 64), got {words_3d.shape}")
-                num_words = words_3d.shape[0]
-                words_2d = _writable_array(words_3d.reshape(num_words * 64, 64), np.float32)
+            if words_2d is not None and ranges is not None:
                 caliper.show(torch.from_numpy(words_2d), name="daam_words", cmap="viridis", rate=0)
-                if daam_word_indices is not None:
-                    indices = [int(i) for i in daam_word_indices]
-                elif len(self.word_indices) == num_words:
-                    indices = list(self.word_indices)
-                else:
-                    indices = list(range(num_words))
-                ranges = np.zeros((num_words, 3), dtype=np.float32)
-                for idx in range(num_words):
-                    ranges[idx] = (float(indices[idx]), float(words_3d[idx].min()), float(words_3d[idx].max()))
                 caliper.show(
                     torch.from_numpy(ranges),
                     name="daam_ranges",
