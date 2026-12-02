@@ -59,7 +59,9 @@ def load_images(folder: Path) -> list[Image.Image]:
     """Load the training photos in file order, as RGB."""
     files = sorted(folder.glob("*.jpg"))
     if not files:
-        raise FileNotFoundError(f"no .jpg files in {folder}")
+        raise FileNotFoundError(
+            f"no .jpg files in {folder}; place the 24 NOAA photos from finetune/noaa-photos.json there or pass --data DIR"
+        )
     return [Image.open(f).convert("RGB") for f in files]
 
 
@@ -129,6 +131,7 @@ def main(argv=None) -> None:
     os.environ.pop("CALIPER_NETIO", None)          # a managed run serves its stream
     run_dir = Path(os.environ["CALIPER_RUN_DIR"])
     fork_at = int(os.environ.get("FORK_AT") or 0)
+    images = load_images(args.data)
 
     import torch
     import torch.nn.functional as F
@@ -174,7 +177,6 @@ def main(argv=None) -> None:
         ids = tokenizer(CAPTION, padding="max_length", max_length=tokenizer.model_max_length,
                         truncation=True, return_tensors="pt").input_ids.to(device)
         encoder_states = text_encoder(ids)[0]
-    images = load_images(args.data)
     groups = lora_groups(unet)
     samples = run_dir / "samples"
     samples.mkdir(parents=True, exist_ok=True)
