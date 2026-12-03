@@ -60,12 +60,15 @@ def test_training_hyperparameters_are_preserved():
     assert CAPTION == "a coral reef, underwater photograph"
 
 
-def test_resolve_data_dir_priority(tmp_path: Path):
+def test_resolve_data_dir_priority(tmp_path: Path, monkeypatch):
     explicit = tmp_path / "explicit"
     env_dir = tmp_path / "from-env"
-    assert resolve_data_dir(explicit, env={"CALIPER_SD_NOAA_DIR": str(env_dir)}, root=tmp_path) == explicit
-    assert resolve_data_dir(None, env={"CALIPER_SD_NOAA_DIR": str(env_dir)}, root=tmp_path) == env_dir
-    assert resolve_data_dir(None, env={}, root=tmp_path) == tmp_path / "finetune/data/noaa"
+    assert resolve_data_dir(explicit, env={"CALIPER_SD_NOAA_DIR": str(env_dir)}) == explicit
+    assert resolve_data_dir(None, env={"CALIPER_SD_NOAA_DIR": str(env_dir)}) == env_dir
+    from caliper_diffusion import noaa
+
+    monkeypatch.setattr(noaa, "download_photos", lambda path: path)
+    assert resolve_data_dir(None, env={}, data_dir=tmp_path) == tmp_path / "noaa-photos"
 
 
 def test_resize_rgb_uint8_and_pixels_to_photo_produce_writable_tensors():
