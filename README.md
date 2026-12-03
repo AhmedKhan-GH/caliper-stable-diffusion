@@ -6,7 +6,8 @@ The repository also provides three Caliper App instruments, a LoRA fine-tune scr
 
 ## Requirements
 
-The demo needs an Apple Silicon Mac with Metal (`mps`) support, Caliper 0.6.0 or newer, and Python 3.12.
+The demo needs an Apple Silicon Mac with Metal (`mps`) support and Python 3.12.
+Caliper App and Caliper Py require commit `4341610ef` or newer for capture history at every evaluation.
 Demo Manager creates an isolated virtual environment for Python 3.12 automatically.
 
 The first capture downloads about `2.7 GB` for `stable-diffusion-v1-5/stable-diffusion-v1-5` fp16 safetensors at revision `451f4fe16113bff5a5d2269ed5ad43b0592e9a14`.
@@ -73,6 +74,8 @@ The first run uses the license receipt and downloads any missing model files int
 
 Open **Word Attribution** from **Instruments** during or after the capture to inspect its retained steps.
 Model 3D and Word Attribution share one capture in that workspace session.
+Both views retain draw resources for every evaluation, including step 1.
+The step cursor selects the corresponding image and GPU resources after the capture ends.
 Open **Fine-Tune** to review a 200-step LoRA run with samples every 50 steps.
 The card includes a fork at step 100 with a learning rate of `1e-3`.
 After approval, Caliper starts the parent and its scheduled fork.

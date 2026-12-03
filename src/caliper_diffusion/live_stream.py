@@ -637,6 +637,8 @@ class LiveDiffusionStream(AbstractContextManager):
             "ranges": ranges,
             "tokens_2d": tokens_2d,
         }
+        # A capture retains each evaluation, including the first, without training cadence gaps.
+        caliper._programs.at_step(step_index, capture=True)
         caliper.flush(timeout=1.0)
 
     def _republish_last_snapshots(self) -> None:
@@ -710,13 +712,8 @@ class LiveDiffusionStream(AbstractContextManager):
         if not self._pending_hold_programs(status_fn):
             return False
         self._republish_last_snapshots()
-        warmup = max(1, int(getattr(programs, "WARMUP_STEPS", 8)))
         with self._torch.inference_mode():
-            for _ in range(warmup + 1):
-                at_step_fn(0)
-                at_step_fn(int(self.last_evaluation))
-                if not self._pending_hold_programs(status_fn):
-                    break
+            at_step_fn(int(self.last_evaluation), capture=True)
         self._caliper.flush(timeout=1.0)
         return True
 

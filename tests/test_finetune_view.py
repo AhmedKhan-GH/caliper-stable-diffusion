@@ -315,6 +315,17 @@ def test_finetune_view_offline_synthetic_hidden_caliper(tmp_path: Path) -> None:
         load_instrument(session.client, view="finetune", piece_hashes=hashes)
         wait_for_ui_frames(session.client, program_id="finetune_stage", min_frames=3)
 
+        # Each retained sample remains available after both runs finish.
+        for sample_step in sorted(set(p_steps + f_steps)):
+            set_finetune_step(session.client, sample_step)
+            state = _state_map(session.client)
+            parent_index = min(range(len(p_steps)), key=lambda i: abs(p_steps[i] - sample_step))
+            fork_index = min(range(len(f_steps)), key=lambda i: abs(f_steps[i] - sample_step))
+            assert state["parent_sample_idx"] == parent_index
+            assert state["fork_sample_idx"] == fork_index
+            report_sample = check_blueprint(session.client, width=1440, height=900, reveal=True)
+            assert_clean_blueprint_check(report_sample, max_frame_ms=16.0)
+
         # Pre-fork step 400 (standard and narrow viewports to verify clipped pre-fork pill text)
         set_finetune_step(session.client, 400, parent_steps=p_steps, fork_steps=f_steps)
         rep_400 = check_blueprint(session.client, width=1440, height=900, reveal=True)
