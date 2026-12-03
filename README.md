@@ -109,7 +109,8 @@ The launcher validates all five pieces with `piece.check`, installs them into th
 ## Hosted LoRA Fine-Tune
 
 The script `src/caliper_diffusion/finetune.py` trains a rank-4 LoRA adapter on 24 reef photos from NOAA inside Caliper App.
-Place the 24 JPEG photos from `finetune/noaa-photos.json` in `finetune/data/noaa`, or pass `--data` with that folder.
+The script downloads the photos automatically, then verifies each original file before use.
+Pass `--noaa-dir DIR` or `--data DIR` to use local photos offline.
 Caliper App runs the script as a managed run (`finetune-1`) and streams `loss`, `lr`, `grad_norm`, `sample`, `sample_128`, `photo`, and `lora_norms`.
 
 Caliper App forks a second run (`finetune-2`) from `finetune-1` through `run.fork` with an adapter-only checkpoint.
@@ -119,7 +120,6 @@ Use `python -m caliper_diffusion.hosted_finetune` to start `finetune-1` and fork
 ```sh
 python -m caliper_diffusion.hosted_finetune \
   --api-file "$HOME/caliper-sd-data/api.json" \
-  --data "$HOME/noaa-photos" \
   --steps 200 --fork-step 100 --fork-lr 1e-3 --sample-every 50
 ```
 
@@ -131,6 +131,8 @@ You can also run the standalone shell script to record parent and fork folders o
 ```
 
 The shell script finds the Demo Manager Python automatically and writes parent and fork outputs into the target folder.
+It downloads the photos automatically and reuses them for the fork.
+Append `--noaa-dir DIR` to use local photos instead.
 
 ## Unattended Demo Script
 
@@ -138,18 +140,44 @@ The `caliper-diffusion-demo` command runs the entire three-view demo in one hidd
 It streams 51 real U-Net evaluations live across `U-Net` and `Word Attribution`, then runs or replays a forked LoRA run in `Fine-Tune`.
 The script verifies every view with `blueprint.check` and writes nine PNG screenshots, a real-speed `demo-live.mp4` video, and `demo-summary.json`.
 
-Run the unattended demo with real NOAA photos:
+After installation and the environment script, run the entire demo with one command:
 
 ```sh
-caliper-diffusion-demo \
-  --noaa-dir "$HOME/noaa-photos" \
-  --output-dir "$HOME/caliper-sd-demo"
+caliper demo install stable-diffusion --accept-license
+source "$HOME/Library/Application Support/Caliper/demos/stable-diffusion/env.sh"
+caliper-diffusion-demo --output-dir "$HOME/caliper-sd-demo"
 ```
 
+The command downloads the 24 NOAA reef photos automatically before it starts the live demo.
 Pass `--finetune-replay-dir` to replay recorded `finetune-1` and `finetune-2` folders instead of a new GPU fine-tune.
 Pass `--synthetic` to test all three views offline without model weights or Metal.
 Pass `--accept-license` on standalone checkouts before the first download.
 Pass `--caliper-bin` when the `caliper` executable is not on `PATH`.
+
+### NOAA Photo Cache
+
+The 24 original JPEG files total **133,346,987 bytes**, about **133.35 MB** (127.17 MiB), at the time of verification.
+The manifest is `finetune/noaa-photos.json`.
+The downloader gets each original URL, SHA-1, and size from the [Wikimedia Commons API](https://www.mediawiki.org/wiki/API:Imageinfo).
+It downloads one file at a time, pauses between files, and retries errors up to three attempts with longer delays.
+Each accepted file must match the reported SHA-1 and size.
+
+The unattended demo stores photos in `<output-dir>/.demo-work/data/noaa-photos/`.
+With `--work-dir`, the cache is `<work-dir>/data/noaa-photos/`.
+The hosted launcher uses `noaa-photos/` beside its `api.json` file.
+The standalone training and export scripts use `$CALIPER_DATA_DIR/noaa-photos/` when that environment variable is set.
+Otherwise, they use `~/Library/Caches/caliper-stable-diffusion/noaa-photos/`.
+
+Each rerun verifies cached files against saved metadata and skips their downloads.
+A complete cache needs no network connection for the photos.
+The downloader prints one line per photo and the total size, and writes each credit and license to `CREDITS.txt` beside the photos.
+It replaces incomplete or corrupt files only after a successful download and verification.
+
+Pass `--noaa-dir DIR` to the demo, training script, hosted launcher, shell script, or `python -m caliper_diffusion.export_finetune` for local photos.
+The training script and hosted launcher also retain `--data DIR`.
+`CALIPER_SD_NOAA_DIR` supplies the same override when no photo directory is specified.
+An incomplete cache needs network access or an explicit local directory.
+Synthetic and recorded replay demos need no photo download.
 
 ## Offline Capture and Web Export
 
