@@ -66,6 +66,19 @@ As a result, `caliper demo remove stable-diffusion` reclaims all downloaded weig
 
 ## Caliper App Views
 
+Open Caliper App, then open **Stable Diffusion** under **Projects** on Home.
+Caliper opens the demo workspace and **Model 3D**, then shows the run review card.
+Approve the capture to collect all 51 evaluations, including DAAM maps.
+The first run uses the license receipt and downloads any missing model files into the demo cache.
+
+Open **Word Attribution** from **Instruments** during or after the capture to inspect its retained steps.
+Model 3D and Word Attribution share one capture in that workspace session.
+Open **Fine-Tune** to review a 200-step LoRA run with samples every 50 steps.
+The card includes a fork at step 100 with a learning rate of `1e-3`.
+After approval, Caliper starts the parent and its scheduled fork.
+
+The terminal commands below remain available for scripted sessions and exports.
+
 The repository ships three Caliper App instruments under `instruments/` and five custom pieces under `pieces/`.
 Each instrument opens one full-panel view in Caliper App.
 The `U-Net` view (`Model 3D`) renders all 18 activation slabs, 12 skip arcs, the `x0` preview, and a pinned slab card.
