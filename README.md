@@ -7,7 +7,7 @@ The repository also provides three Caliper App instruments, a LoRA fine-tune scr
 ## Requirements
 
 The demo needs an Apple Silicon Mac with Metal (`mps`) support and Python 3.12.
-Caliper App and Caliper Py require commit `f50a75c9b` or newer for complete capture history and exact scheduled forks.
+Caliper App and Caliper Py require commit `b93a8634b` or newer for complete capture history and exact scheduled forks.
 Demo Manager creates an isolated virtual environment for Python 3.12 automatically.
 
 The first capture downloads about `2.7 GB` for `stable-diffusion-v1-5/stable-diffusion-v1-5` fp16 safetensors at revision `451f4fe16113bff5a5d2269ed5ad43b0592e9a14`.
@@ -68,6 +68,7 @@ As a result, `caliper demo remove stable-diffusion` reclaims all downloaded weig
 ## Caliper App Views
 
 Open Caliper App, then open **Stable Diffusion** under **Projects** on Home.
+If the row shows **Update required**, click **Update** before launch.
 Caliper opens the demo workspace and **Model 3D**, then shows the run review card.
 Approve the capture to collect all 51 evaluations, including DAAM maps.
 The first run uses the license receipt and downloads any missing model files into the demo cache.
@@ -76,6 +77,9 @@ Open **Word Attribution** from **Instruments** during or after the capture to in
 Model 3D and Word Attribution share one capture in that workspace session.
 Both views retain draw resources for every evaluation, including step 1.
 The step cursor selects the corresponding image and GPU resources after the capture ends.
+You can reopen Word Attribution after Fine-Tune and return to the same capture.
+Retained runs share the app history budget.
+Caliper removes the oldest inactive run when that budget is full.
 Open **Fine-Tune** to review a 200-step LoRA run with samples every 50 steps.
 The card includes a fork at step 100 with a learning rate of `1e-3`.
 After approval, Caliper starts the parent and its scheduled fork.
