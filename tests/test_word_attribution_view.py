@@ -208,7 +208,7 @@ def test_word_attribution_view_offline_51_step_synthetic_hidden_caliper(tmp_path
             status = wait_for_draw_running(
                 session.client,
                 "word_attribution_layers",
-                min_resource_step=25,
+                min_resource_step=51,
                 timeout=15.0,
             )
             draw = status["draw"]
@@ -216,6 +216,21 @@ def test_word_attribution_view_offline_51_step_synthetic_hidden_caliper(tmp_path
             assert draw["instances"] == 30
             assert draw["error"] is None
             assert draw["warning"] is None
+
+            # Every captured evaluation has a resource version, including the first one.
+            for resource in ('word_items', 'daam_maps', 'daam_meta', 'base_image'):
+                for evaluation in range(1, 52):
+                    kept = session.client.call(
+                        "program.read", id="word_attribution_layers", resource=resource,
+                        step=evaluation, count=1,
+                    )
+                    assert kept["step"] == evaluation, (resource, evaluation, kept)
+
+            for step in (1, 10, 26, 51):
+                session.client.call("cursor.set", step=step)
+                report_step = check_blueprint(session.client, width=1440, height=900, reveal=True)
+                assert_clean_blueprint_check(report_step, max_frame_ms=16.0)
+            session.client.call("cursor.set", live=True)
 
             # 1. Full 7-layer stack overview (focus_word = -1.0).
             report_stack = check_blueprint(session.client, width=1440, height=900, reveal=True)

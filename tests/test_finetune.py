@@ -1,6 +1,7 @@
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import warnings
 
 import numpy as np
@@ -25,6 +26,44 @@ from caliper_diffusion.finetune import (
     step_generator,
     to_pixels,
 )
+
+
+@pytest.mark.parametrize("legacy_env", [False, True])
+@pytest.mark.parametrize("already_kept", [False, True])
+def test_scheduled_fork_retains_exact_weights_before_update(tmp_path, monkeypatch, legacy_env, already_kept):
+    monkeypatch.delenv("FORK_AT", raising=False)
+    if legacy_env:
+        monkeypatch.setenv("FORK_AT", "100")
+    model = torch.nn.Linear(1, 1, bias=False)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    caliper = SimpleNamespace(_CTL=SimpleNamespace(n=99))
+    saved = []
+
+    def checkpoint(model, optimizer):
+        target = tmp_path / f"checkpoint-{caliper._CTL.n}.pt"
+        torch.save(model.state_dict(), target)
+        saved.append(caliper._CTL.n)
+        return str(target)
+
+    run = SimpleNamespace(parent=None, params={} if legacy_env else {"fork_step": 100},
+                          dir=str(tmp_path), checkpoint=checkpoint)
+    finetune.register_fork_checkpoint(caliper, run, model, optimizer)
+    model.weight.grad = torch.ones_like(model.weight)
+    optimizer.step()
+    assert saved == []
+    expected = model.weight.detach().clone()
+    caliper._CTL.n = 100
+    kept = tmp_path / "kept/checkpoint-100.pt"
+    if already_kept:
+        kept.parent.mkdir()
+        torch.save(model.state_dict(), kept)
+    optimizer.step()
+    assert saved == [100]
+    assert torch.equal(torch.load(kept, weights_only=True)["weight"], expected)
+    assert not torch.equal(model.weight, expected)
+    caliper._CTL.n = 101
+    optimizer.step()
+    assert saved == [100]
 
 
 def test_each_epoch_uses_every_photo_once():

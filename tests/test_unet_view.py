@@ -213,12 +213,27 @@ def test_unet_view_offline_51_step_synthetic_hidden_caliper(tmp_path: Path) -> N
                 )
                 time.sleep(0.01)
 
-            status = wait_for_draw_running(session.client, "unet_slabs", min_resource_step=25, timeout=15.0)
+            status = wait_for_draw_running(session.client, "unet_slabs", min_resource_step=51, timeout=15.0)
             draw = status["draw"]
             assert draw["draws"] == 3
             assert draw["instances"] == 48
             assert draw["error"] is None
             assert draw["warning"] is None
+
+            # Every captured evaluation has a resource version, including the first one.
+            for resource in ('slab_items', 'slab_values', 'slab_meta'):
+                for evaluation in range(1, 52):
+                    kept = session.client.call(
+                        "program.read", id="unet_slabs", resource=resource,
+                        step=evaluation, count=1,
+                    )
+                    assert kept["step"] == evaluation, (resource, evaluation, kept)
+
+            for step in (1, 10, 26, 51):
+                session.client.call("cursor.set", step=step)
+                report_step = check_blueprint(session.client, width=1440, height=900, reveal=True)
+                assert_clean_blueprint_check(report_step, max_frame_ms=16.0)
+            session.client.call("cursor.set", live=True)
 
             report = check_blueprint(session.client, width=1440, height=900, reveal=True)
             assert_clean_blueprint_check(report, max_frame_ms=16.0)
