@@ -79,6 +79,7 @@ The step cursor selects the corresponding image and GPU resources after the capt
 Open **Fine-Tune** to review a 200-step LoRA run with samples every 50 steps.
 The card includes a fork at step 100 with a learning rate of `1e-3`.
 After approval, Caliper starts the parent and its scheduled fork.
+The parent retains checkpoint 100 before the optimizer update, and Caliper waits for that exact checkpoint.
 
 The terminal commands below remain available for scripted sessions and exports.
 

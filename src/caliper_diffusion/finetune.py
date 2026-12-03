@@ -19,9 +19,9 @@ The recording differs from the example in three ways, each for a stated reason:
 The script is an ordinary Caliper training script. ``caliper.watch(unet, optimizer)`` registers the
 parameter ``lr``, publishes the series ``loss`` and ``lr``, and makes each optimizer step the checkpoint
 of the run. Started as a managed run (``CALIPER_RUN_DIR`` set), it also resumes a fork from
-``CALIPER_RUN_RESUME`` with the values of ``CALIPER_RUN_PARAMS``. ``FORK_AT`` stands in for the app's
-``run.fork`` request: at that step the parent writes ``checkpoint-<step>.pt`` through
-``ManagedRun.checkpoint``, the function of the ``caliper.checkpoint`` action, before the weights change.
+``CALIPER_RUN_RESUME`` with the values of ``CALIPER_RUN_PARAMS``. The approved ``fork_step`` parameter
+or ``FORK_AT`` selects an exact checkpoint. The parent saves it before the weights change and retains
+a hard link in ``kept/`` for the app's scheduled fork.
 """
 from __future__ import annotations
 
@@ -287,6 +287,28 @@ def update_norms(torch, groups: dict[str, list]) -> list[float]:
     return out
 
 
+def register_fork_checkpoint(caliper, run, model, optimizer) -> None:
+    """Retain the approved fork boundary before its optimizer update."""
+    if run is None or run.parent:
+        return
+    fork_at = int(os.environ.get("FORK_AT") or run.params.get("fork_step") or 0)
+    if not fork_at:
+        return
+
+    def fork_checkpoint(opt, *_):
+        if caliper._CTL.n == fork_at:
+            path = Path(run.checkpoint(model, opt))
+            kept = Path(run.dir) / "kept"
+            kept.mkdir(exist_ok=True)
+            try:
+                os.link(path, kept / path.name)
+            except FileExistsError:
+                pass  # The automatic history can already contain this exact boundary.
+            print(json.dumps({"event": "checkpoint", "step": fork_at, "path": str(path)}), flush=True)
+
+    optimizer.register_step_pre_hook(fork_checkpoint)
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Record a LoRA fine-tune of Stable Diffusion 1.5.")
     parser.add_argument(
@@ -313,7 +335,6 @@ def main(argv=None) -> None:
     configure_environment(ROOT)
     os.environ.pop("CALIPER_NETIO", None)          # a managed run serves its stream
     run_dir = Path(os.environ["CALIPER_RUN_DIR"])
-    fork_at = int(os.environ.get("FORK_AT") or 0)
     images = load_images(photo_dir)
 
     import torch
@@ -349,12 +370,7 @@ def main(argv=None) -> None:
     run = _managed.current()
     start = (run.step if run is not None and run.resume else 0) or 1
 
-    if fork_at:
-        def fork_checkpoint(opt, *_):
-            if caliper._CTL.n == fork_at:
-                path = run.checkpoint(unet, opt)
-                print(json.dumps({"event": "checkpoint", "step": fork_at, "path": path}), flush=True)
-        optimizer.register_step_pre_hook(fork_checkpoint)
+    register_fork_checkpoint(caliper, run, unet, optimizer)
 
     with torch.no_grad():
         ids = tokenizer(CAPTION, padding="max_length", max_length=tokenizer.model_max_length,
