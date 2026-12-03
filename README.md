@@ -7,7 +7,7 @@ The repository also provides three Caliper App instruments, a LoRA fine-tune scr
 ## Requirements
 
 The demo needs an Apple Silicon Mac with Metal (`mps`) support and Python 3.12.
-Caliper App and Caliper Py require commit `b93a8634b` or newer for complete capture history and exact scheduled forks.
+Caliper App and Caliper Py require commit `b8f42403b` or newer for complete capture history and exact scheduled forks.
 Demo Manager creates an isolated virtual environment for Python 3.12 automatically.
 
 The first capture downloads about `2.7 GB` for `stable-diffusion-v1-5/stable-diffusion-v1-5` fp16 safetensors at revision `451f4fe16113bff5a5d2269ed5ad43b0592e9a14`.
