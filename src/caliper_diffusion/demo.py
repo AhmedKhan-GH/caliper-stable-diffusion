@@ -47,6 +47,7 @@ from .hosted_finetune import (
     stop_process,
 )
 from .live_stream import LiveDiffusionStream
+from .noaa import NoaaDownloadError, resolve_noaa_dir
 from .replay_finetune import load_recorded_run
 
 FINETUNE_SCRIPT_PATH = Path(__file__).resolve().parent / "finetune.py"
@@ -167,22 +168,12 @@ def _build_child_env(work_dir: Path, *, for_live_producer: bool = False) -> dict
     return env
 
 
-def _resolve_noaa_dir(explicit: Path | None) -> Path | None:
-    """Resolve a populated NOAA JPEG folder from CLI flag, CALIPER_SD_NOAA_DIR, or repo default."""
-    if explicit is not None:
-        folder = Path(explicit).resolve()
-        if not folder.is_dir() or not any(folder.glob("*.jpg")):
-            raise DemoError(f"--noaa-dir does not contain any .jpg training photos: {folder}")
-        return folder
-    env_dir = (os.environ.get("CALIPER_SD_NOAA_DIR") or "").strip()
-    if env_dir:
-        cand = Path(env_dir).resolve()
-        if cand.is_dir() and any(cand.glob("*.jpg")):
-            return cand
-    repo_default = (PACKAGE_ROOT / "finetune" / "data" / "noaa").resolve()
-    if repo_default.is_dir() and any(repo_default.glob("*.jpg")):
-        return repo_default
-    return None
+def _resolve_noaa_dir(explicit: Path | None, *, data_dir: Path) -> Path:
+    """Resolve and validate the NOAA photo folder before the demo starts."""
+    folder = resolve_noaa_dir(explicit, data_dir=data_dir).resolve()
+    if not folder.is_dir() or not any(folder.glob("*.jpg")):
+        raise DemoError(f"--noaa-dir does not contain any .jpg training photos: {folder}")
+    return folder
 
 
 def _read_log_tail(log_path: Path, lines: int = 30) -> str:
@@ -822,6 +813,7 @@ def run_demo(
     out_dir.mkdir(parents=True, exist_ok=True)
     scratch = Path(work_dir).resolve() if work_dir is not None else (out_dir / ".demo-work")
     scratch.mkdir(parents=True, exist_ok=True)
+    data_dir = scratch / "data"
 
     # Validate fine-tune source mode up front before spending GPU time on Part 1 & Part 2.
     replay_parent_dir: Path | None = None
@@ -849,18 +841,14 @@ def run_demo(
         fork_meta = load_recorded_run(replay_fork_dir)
         replay_steps = max(int(parent_meta["last_step"]), int(fork_meta["last_step"]))
     elif finetune_mode == "hosted":
-        resolved_noaa = _resolve_noaa_dir(Path(noaa_dir) if noaa_dir is not None else None)
-        if resolved_noaa is None:
-            raise DemoError(
-                "No NOAA training photos found for hosted fine-tuning. Pass --noaa-dir <dir> "
-                "(24 photos from finetune/noaa-photos.json), --finetune-replay-dir <dir>, or --synthetic."
-            )
+        resolved_noaa = _resolve_noaa_dir(
+            Path(noaa_dir) if noaa_dir is not None else None, data_dir=data_dir,
+        )
 
     if not no_video and not shutil.which("ffmpeg"):
         raise DemoError("ffmpeg not found in PATH; install ffmpeg or pass --no-video.")
 
     workspace_dir = scratch / "workspace"
-    data_dir = scratch / "data"
     frames_dir = scratch / "frames"
     link_file = scratch / "live-stream.link"
     producer_log = scratch / "live-producer.log"
@@ -1194,7 +1182,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--noaa-dir",
         type=Path,
         default=None,
-        help="Directory with the 24 NOAA JPEGs (defaults to finetune/data/noaa when populated)",
+        help="Local NOAA JPEG directory for offline use (default: automatic download into the demo data directory)",
     )
     parser.add_argument(
         "--finetune-replay-dir",
@@ -1242,7 +1230,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             synthetic=args.synthetic,
             no_video=args.no_video,
         )
-    except (DemoError, UnetAppError, HostedFinetuneError, FileNotFoundError, ValueError) as exc:
+    except (DemoError, UnetAppError, HostedFinetuneError, NoaaDownloadError, FileNotFoundError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr, flush=True)
         return 1
 

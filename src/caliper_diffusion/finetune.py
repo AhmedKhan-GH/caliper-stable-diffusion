@@ -32,7 +32,7 @@ import os
 from pathlib import Path
 import sys
 import time
-from typing import Mapping, Sequence
+from typing import Sequence
 
 import numpy as np
 from PIL import Image
@@ -51,6 +51,7 @@ if __package__ in (None, ""):
         ensure_model_license,
         mark_demo_models_downloaded,
     )
+    from caliper_diffusion.noaa import NoaaDownloadError, resolve_noaa_dir as resolve_data_dir
 else:
     from .capture import (
         MODEL,
@@ -62,6 +63,7 @@ else:
         ensure_model_license,
         mark_demo_models_downloaded,
     )
+    from .noaa import NoaaDownloadError, resolve_noaa_dir as resolve_data_dir
 
 ROOT = Path(__file__).resolve().parents[2]
 CAPTION = "a coral reef, underwater photograph"
@@ -83,23 +85,6 @@ LIVE_SNAPSHOT_VIEWS: tuple[str, ...] = (
     "lora_norms",
     "lora_norm_steps",
 )
-
-
-def resolve_data_dir(
-    explicit: Path | None = None,
-    *,
-    env: Mapping[str, str] | None = None,
-    root: Path | None = None,
-) -> Path:
-    """Resolve the NOAA training photo folder from CLI, CALIPER_SD_NOAA_DIR, or repo default."""
-    if explicit is not None:
-        return Path(explicit)
-    environ = os.environ if env is None else env
-    env_dir = (environ.get("CALIPER_SD_NOAA_DIR") or "").strip()
-    if env_dir:
-        return Path(env_dir)
-    base = ROOT if root is None else Path(root)
-    return base / "finetune/data/noaa"
 
 
 def _writable_array(values: np.ndarray, dtype) -> np.ndarray:
@@ -244,7 +229,7 @@ def load_images(folder: Path) -> list[Image.Image]:
     files = sorted(folder.glob("*.jpg"))
     if not files:
         raise FileNotFoundError(
-            f"no .jpg files in {folder}; place the 24 NOAA photos from finetune/noaa-photos.json there or pass --data DIR"
+            f"No .jpg files in {folder}; pass --noaa-dir DIR with the photos from finetune/noaa-photos.json."
         )
     return [Image.open(f).convert("RGB") for f in files]
 
@@ -305,10 +290,10 @@ def update_norms(torch, groups: dict[str, list]) -> list[float]:
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Record a LoRA fine-tune of Stable Diffusion 1.5.")
     parser.add_argument(
-        "--data",
+        "--data", "--noaa-dir",
         type=Path,
         default=None,
-        help="Training photo directory (defaults to CALIPER_SD_NOAA_DIR or finetune/data/noaa).",
+        help="Local NOAA JPEG directory for offline use (default: automatic download).",
     )
     parser.add_argument(
         "--steps",
@@ -321,11 +306,15 @@ def main(argv=None) -> None:
                         help="accept the CreativeML OpenRAIL-M license for the first-run model download")
     args = parser.parse_args(argv)
 
+    try:
+        photo_dir = resolve_data_dir(args.data)
+    except NoaaDownloadError as exc:
+        parser.exit(1, f"error: {exc}\n")
     configure_environment(ROOT)
     os.environ.pop("CALIPER_NETIO", None)          # a managed run serves its stream
     run_dir = Path(os.environ["CALIPER_RUN_DIR"])
     fork_at = int(os.environ.get("FORK_AT") or 0)
-    images = load_images(resolve_data_dir(args.data))
+    images = load_images(photo_dir)
 
     import torch
     import torch.nn.functional as F

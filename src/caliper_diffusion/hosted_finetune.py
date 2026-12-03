@@ -730,7 +730,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--script", default=DEFAULT_FINETUNE_SCRIPT, help="Workspace-relative script path.")
     parser.add_argument("--parent-id", default=DEFAULT_PARENT_ID)
     parser.add_argument("--fork-id", default=DEFAULT_FORK_ID)
-    parser.add_argument("--data", type=Path, default=None, help="Training JPEG directory.")
+    parser.add_argument("--data", "--noaa-dir", type=Path, default=None,
+                        help="Local NOAA JPEG directory for offline use (default: automatic download).")
     parser.add_argument("--steps", type=int, default=DEFAULT_STEPS)
     parser.add_argument("--sample-every", type=int, default=DEFAULT_SAMPLE_EVERY)
     parser.add_argument("--fork-step", type=int, default=DEFAULT_FORK_STEP)
@@ -742,6 +743,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--out-json", type=Path, default=None, help="Optional path to save the summary JSON.")
     args = parser.parse_args(argv)
 
+    from .noaa import NoaaDownloadError, resolve_noaa_dir
+
+    try:
+        photo_dir = resolve_noaa_dir(args.data, data_dir=args.api_file.parent)
+    except NoaaDownloadError as exc:
+        parser.exit(1, f"error: {exc}\n")
     wait_for_api_file(args.api_file)
     client: ApiClient | McpClient
     if args.mcp is not None:
@@ -755,7 +762,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             script=args.script,
             parent_id=args.parent_id,
             fork_id=args.fork_id,
-            data_dir=args.data,
+            data_dir=photo_dir.resolve(),
             steps=args.steps,
             sample_every=args.sample_every,
             fork_step=args.fork_step,

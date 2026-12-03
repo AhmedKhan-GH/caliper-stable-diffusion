@@ -13,7 +13,7 @@ from typing import Mapping, Sequence
 
 import numpy as np
 
-from .architecture import SLABS, SLAB_OFFSETS, SLABS_PACKED_SHAPE, pack_slabs
+from .architecture import SLABS, SLABS_PACKED_SHAPE, pack_slabs
 
 ATTENTION_MODULE_VIEWS: tuple[tuple[str, str], ...] = (
     ("down_blocks.2.attentions.0.transformer_blocks.0.attn2", "attn/down2.0"),

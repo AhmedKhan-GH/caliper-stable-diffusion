@@ -37,6 +37,9 @@ caliper-diffusion-demo = "caliper_diffusion.demo:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/caliper_diffusion"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"finetune/noaa-photos.json" = "caliper_diffusion/noaa-photos.json"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

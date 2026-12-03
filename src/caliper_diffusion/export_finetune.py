@@ -16,8 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from .capture import MODEL, MODEL_REVISION, PROMPT, SEED, STEPS
-
-ROOT = Path(__file__).resolve().parents[2]
+from .noaa import NoaaDownloadError, load_photos, resolve_noaa_dir
 
 
 def read_run(folder: Path) -> dict:
@@ -72,6 +71,8 @@ def main(argv=None) -> None:
     parser.add_argument("out", type=Path)
     parser.add_argument("--size", type=int, default=384)
     parser.add_argument("--photo-size", type=int, default=160)
+    parser.add_argument("--noaa-dir", type=Path, default=None,
+                        help="Local NOAA JPEG directory for offline use (default: automatic download).")
     args = parser.parse_args(argv)
 
     args.out.mkdir(parents=True, exist_ok=True)
@@ -85,8 +86,12 @@ def main(argv=None) -> None:
         files = [args.runs / name / "samples" / f"step-{s:04d}.jpg" for s in run["sample_step"]]
         run["samples"] = sprite(files, args.size, args.out / f"samples-{name}.jpg")
 
-    photos = json.loads((ROOT / "finetune/noaa-photos.json").read_text())
-    photo_files = [ROOT / "finetune/data/noaa" / p["file"] for p in photos]
+    photos = load_photos()
+    try:
+        photo_dir = resolve_noaa_dir(args.noaa_dir)
+    except NoaaDownloadError as exc:
+        parser.exit(1, f"error: {exc}\n")
+    photo_files = [photo_dir / p["file"] for p in photos]
     strip = sprite(photo_files, args.photo_size, args.out / "photos.jpg")
 
     bundle = {
