@@ -82,13 +82,12 @@ def test_real_diffusers_hook_paths_and_attention_output_equivalence():
     assert not target._forward_hooks
 
 
-@pytest.mark.parametrize(("live", "cuda", "mps", "expected"), [
-    (True, True, False, "cuda"),
-    (True, True, True, "cuda"),
-    (True, False, True, "mps"),
-    (True, False, False, None),
-    (False, True, True, "mps"),
-    (False, True, False, None),
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize(("cuda", "mps", "expected"), [
+    (True, False, "cuda"),
+    (True, True, "cuda"),
+    (False, True, "mps"),
+    (False, False, None),
 ])
 def test_capture_gpu_selection(tmp_path, monkeypatch, live, cuda, mps, expected):
     from diffusers import StableDiffusionPipeline

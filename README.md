@@ -1,12 +1,19 @@
 # Caliper Stable Diffusion
 
-This demo runs one 50-step Stable Diffusion 1.5 generation on Apple Silicon and records 51 U-Net evaluations.
+This demo runs one 50-step Stable Diffusion 1.5 generation and records 51 U-Net evaluations.
 It streams 18 U-Net activation slabs, clean-image `x0` previews, and DAAM attribution maps into Caliper App.
 The repository also provides three Caliper App instruments, a LoRA fine-tune script, an unattended demo command, and a local web viewer.
 
 ## Requirements
 
-The demo needs an Apple Silicon Mac with Metal (`mps`) support and Python 3.12.
+The producer requires Python 3.12.
+Live capture, offline capture, and LoRA training use CUDA when PyTorch detects it.
+If CUDA is unavailable, the producer checks for MPS.
+If neither GPU is available, capture stops before the model download and LoRA training uses the CPU.
+
+CUDA support applies to the producer only.
+The native derive shaders for Model 3D and Word Attribution still require Metal on the producer.
+The full demo requires an Apple Silicon Mac with Metal support.
 Caliper App and Caliper Py require commit `b8f42403b` or newer for complete capture history and exact scheduled forks.
 Demo Manager creates an isolated virtual environment for Python 3.12 automatically.
 
@@ -105,9 +112,6 @@ Pass `--live` and `--with-daam` to `caliper-diffusion` to stream each U-Net eval
 The producer publishes 18 activation slabs, `slabs_packed`, `slab_stats`, `x0`, `x0_full`, `eval_meta`, and cumulative DAAM maps after every evaluation.
 Pass `--wait-viewer` to hold evaluation 1 until Caliper App connects.
 Pass `--hold-seconds` to keep the stream open after evaluation 51.
-
-The live capture and the LoRA parent select CUDA when PyTorch detects it. Both use MPS if CUDA is unavailable.
-Live capture requires a GPU. The LoRA parent uses the CPU if neither GPU is available.
 
 ```sh
 source "$HOME/Library/Application Support/Caliper/demos/stable-diffusion/env.sh"
@@ -216,7 +220,7 @@ You can also run `"$HOME/Library/Application Support/Caliper/demos/stable-diffus
 For standalone checkouts without `demo.json`, pass `--accept-license` before the first download.
 The command refuses an output folder that already contains capture files.
 
-The command checks Metal before any model download.
+The command checks for a CUDA or MPS GPU before any model download.
 It then logs 51 U-Net evaluations for prompt `a coral reef, underwater photograph, soft light` with seed 42 and guidance 7.5.
 The shipped PNDM scheduler executes 51 evaluations for 50 inference steps because its startup correction repeats timestep 961.
 After inference completes, the command writes `recording.calrec`, `final.png`, `proof.png`, `capture.npz`, `run.json`, `REPORT.md`, and `export/`.

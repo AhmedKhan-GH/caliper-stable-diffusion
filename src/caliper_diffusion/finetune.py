@@ -311,9 +311,8 @@ def register_fork_checkpoint(caliper, run, model, optimizer) -> None:
     optimizer.register_step_pre_hook(fork_checkpoint)
 
 
-def _training_device(torch, run):
-    is_fork = run is not None and bool(run.parent or run.resume)
-    return _accelerator_device(torch, allow_cuda=not is_fork) or torch.device("cpu")
+def _training_device(torch):
+    return _accelerator_device(torch) or torch.device("cpu")
 
 
 def main(argv=None) -> None:
@@ -352,8 +351,7 @@ def main(argv=None) -> None:
     import caliper
     from caliper import _managed
 
-    run = _managed.current()
-    device = _training_device(torch, run)
+    device = _training_device(torch)
     ensure_model_license(accept_license=args.accept_license)
     pipe = StableDiffusionPipeline.from_pretrained(
         MODEL, revision=MODEL_REVISION, variant="fp16", torch_dtype=torch.float32, use_safetensors=True,
@@ -375,6 +373,7 @@ def main(argv=None) -> None:
     optimizer = torch.optim.AdamW(params, lr=LEARNING_RATE, betas=(0.9, 0.999), weight_decay=1e-2, eps=1e-8)
 
     caliper.watch(unet, optimizer, activations=False, groups=False, scene=False)
+    run = _managed.current()
     start = (run.step if run is not None and run.resume else 0) or 1
 
     register_fork_checkpoint(caliper, run, unet, optimizer)

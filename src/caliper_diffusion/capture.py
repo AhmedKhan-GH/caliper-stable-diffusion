@@ -180,8 +180,8 @@ def step_records(timesteps):
     return records
 
 
-def _accelerator_device(torch, *, allow_cuda: bool):
-    if allow_cuda and torch.cuda.is_available():
+def _accelerator_device(torch):
+    if torch.cuda.is_available():
         return torch.device("cuda")
     if torch.backends.mps.is_available():
         return torch.device("mps")
@@ -214,10 +214,9 @@ def run(
     from .instrumentation import CaptureHooks, predict_x0
     from .report import write_report
 
-    device = _accelerator_device(torch, allow_cuda=live_active)
+    device = _accelerator_device(torch)
     if device is None:
-        required = "CUDA or MPS" if live_active else "MPS"
-        raise RuntimeError(f"{required} GPU is unavailable. No model download or generation was attempted.")
+        raise RuntimeError("No CUDA or MPS GPU is available. No model download or generation was attempted.")
     outputs = (root / "export", root / "proof.png", root / "recording.calrec",
                root / "capture.npz", root / "run.json", root / "final.png")
     if not no_export and any(path.exists() for path in outputs):

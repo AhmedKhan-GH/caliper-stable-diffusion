@@ -28,18 +28,16 @@ from caliper_diffusion.finetune import (
 )
 
 
-@pytest.mark.parametrize(("cuda", "mps", "parent", "resume", "expected"), [
-    (True, False, None, None, "cuda"),
-    (False, True, None, None, "mps"),
-    (False, False, None, None, "cpu"),
-    (True, True, "parent", None, "mps"),
-    (True, False, None, "checkpoint.pt", "cpu"),
+@pytest.mark.parametrize(("cuda", "mps", "expected"), [
+    (True, False, "cuda"),
+    (True, True, "cuda"),
+    (False, True, "mps"),
+    (False, False, "cpu"),
 ])
-def test_training_device_selection(monkeypatch, cuda, mps, parent, resume, expected):
+def test_training_device_selection(monkeypatch, cuda, mps, expected):
     monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
-    run = SimpleNamespace(parent=parent, resume=resume)
-    assert finetune._training_device(torch, run) == torch.device(expected)
+    assert finetune._training_device(torch) == torch.device(expected)
 
 
 @pytest.mark.parametrize("legacy_env", [False, True])
