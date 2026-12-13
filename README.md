@@ -61,7 +61,7 @@ Demo Manager stores all files for this demo in `~/Library/Application Support/Ca
 That directory contains `repo/`, `venv/`, `models/hf/`, `env.sh`, and `demo.json`.
 
 The `caliper demo install` command installs only the repository and Python dependencies.
-On the first run, `caliper-diffusion` checks Metal, reads license acceptance from `demo.json`, and downloads the `2.7 GB` fp16 weights into `models/hf/`.
+On the first run, `caliper-diffusion` checks for a GPU, reads license acceptance from `demo.json`, and downloads the `2.7 GB` fp16 weights into `models/hf/`.
 Direct calls to `venv/bin/caliper-diffusion` also detect `demo.json` and cache weights inside `models/hf/`.
 As a result, `caliper demo remove stable-diffusion` reclaims all downloaded weights.
 
@@ -105,6 +105,9 @@ Pass `--live` and `--with-daam` to `caliper-diffusion` to stream each U-Net eval
 The producer publishes 18 activation slabs, `slabs_packed`, `slab_stats`, `x0`, `x0_full`, `eval_meta`, and cumulative DAAM maps after every evaluation.
 Pass `--wait-viewer` to hold evaluation 1 until Caliper App connects.
 Pass `--hold-seconds` to keep the stream open after evaluation 51.
+
+The live capture and the LoRA parent select CUDA when PyTorch detects it. Both use MPS if CUDA is unavailable.
+Live capture requires a GPU. The LoRA parent uses the CPU if neither GPU is available.
 
 ```sh
 source "$HOME/Library/Application Support/Caliper/demos/stable-diffusion/env.sh"

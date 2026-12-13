@@ -13,7 +13,7 @@ def write_report(root: Path, metadata: dict, bundle: dict):
     count = len(metadata["steps"])
     text = f'''# Diffusion Capture Report
 
-The capture completed on MPS with the fp16 Stable Diffusion 1.5 checkpoint.
+The capture completed on `{metadata['device']}` with the fp16 Stable Diffusion 1.5 checkpoint.
 The prompt was `{metadata['prompt']}`. The seed was {metadata['seed']}.
 The pipeline used its shipped PNDM scheduler and default guidance of 7.5.
 The 50 inference steps required {count} U-Net evaluations, including the PNDM startup correction.
