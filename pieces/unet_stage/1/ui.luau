@@ -9,33 +9,7 @@
 local SLAB_COUNT = 18
 local MAX_TILE_CELLS = 4096
 
--- Palette tokens matching site/unet.js and Caliper's warm dark surfaces.
-local COL_BG_CARD = theme.rgba(24, 23, 21, 240)
-local COL_BG_SUBTLE = theme.rgba(30, 29, 25, 235)
-local COL_BORDER = theme.rgba(61, 60, 57, 255)
-local COL_BORDER_SOFT = theme.rgba(57, 56, 52, 255)
-local COL_LEADER = theme.rgba(72, 69, 64, 230)
-local COL_BRONZE = theme.rgba(179, 139, 89, 255)
-local COL_BRONZE_DIM = theme.rgba(179, 139, 89, 150)
-local COL_TEXT_BRIGHT = theme.rgba(239, 236, 231, 255)
-local COL_TEXT_ATTN = theme.rgba(213, 212, 208, 255)
-local COL_TEXT_MUTED = theme.rgba(165, 164, 162, 255)
-local COL_TEXT_FAINT = theme.rgba(124, 122, 118, 255)
-local COL_TRACK_BG = theme.rgba(40, 39, 36, 255)
-local COL_LIVE_TEAL = theme.rgba(90, 166, 159, 255)
-
--- Orientation gizmo colors matching site/unet.js GZ.
-local COL_GZ_DISC = theme.rgba(30, 29, 25, 228)
-local COL_GZ_RING = theme.rgba(57, 56, 52, 255)
-local COL_GZ_X = theme.rgba(103, 67, 78, 255)
-local COL_GZ_X_LINE = theme.rgba(136, 90, 103, 255)
-local COL_GZ_X_NEG = theme.rgba(123, 102, 107, 255)
-local COL_GZ_Y = theme.rgba(90, 166, 159, 255)
-local COL_GZ_Y_LINE = theme.rgba(123, 170, 164, 255)
-local COL_GZ_Y_NEG = theme.rgba(78, 88, 87, 255)
-local COL_GZ_Z = theme.rgba(95, 120, 162, 255)
-local COL_GZ_Z_LINE = theme.rgba(88, 111, 143, 255)
-local COL_GZ_Z_NEG = theme.rgba(70, 77, 83, 255)
+-- Semantic palette tokens are read from Sternbild's live `theme` roles inside draw callbacks.
 
 -- Slab specifications (kept in small flat arrays well below lint numeric caps).
 local SLAB_NAMES: { string } = {
@@ -180,7 +154,7 @@ local function draw_viridis_bar(x: number, y: number, w: number, h: number): ()
 		local sw = if i == steps - 1 then (x + w) - sx else seg_w + 0.5
 		scene.draw_rect_filled(sx, y, sw, h, col)
 	end
-	scene.draw_rect(x, y, w, h, COL_BORDER, 1.0)
+	scene.draw_rect(x, y, w, h, theme.rule, 1.0)
 end
 
 -- ---- Preallocated module-local caches (minimal steady-state heap) ----
@@ -340,9 +314,24 @@ local function draw_gizmo(vp_w: number): (number, number)
 	local radius = 42.0
 	local cx = vp_w - radius - 18.0
 	local cy = radius + 16.0
+	local col_gz_disc = theme.with_alpha(theme.plate, 228)
+	local col_gz_ring = theme.rule
+	local col_text_bright = theme.text
+	local col_x_base = theme.series_color(4)
+	local col_y_base = theme.series_color(2)
+	local col_z_base = theme.series_color(1)
+	local col_gz_x = theme.with_alpha(col_x_base, 220)
+	local col_gz_x_line = col_x_base
+	local col_gz_x_neg = theme.with_alpha(col_x_base, 125)
+	local col_gz_y = col_y_base
+	local col_gz_y_line = theme.with_alpha(col_y_base, 225)
+	local col_gz_y_neg = theme.with_alpha(col_y_base, 120)
+	local col_gz_z = col_z_base
+	local col_gz_z_line = theme.with_alpha(col_z_base, 225)
+	local col_gz_z_neg = theme.with_alpha(col_z_base, 120)
 
-	scene.draw_circle_filled(cx, cy, radius, COL_GZ_DISC)
-	scene.draw_circle(cx, cy, radius, COL_GZ_RING, 1.0)
+	scene.draw_circle_filled(cx, cy, radius, col_gz_disc)
+	scene.draw_circle(cx, cy, radius, col_gz_ring, 1.0)
 
 	-- Project unit triad from scene center using the live orbit camera.
 	local ox, oy = scene.world_to_pixels(0.0, -1.7, 0.0)
@@ -385,12 +374,12 @@ local function draw_gizmo(vp_w: number): (number, number)
 		it.neg = neg
 	end
 
-	set_item(1, "X", vx_x, vx_y, depth_x, true, COL_GZ_X, COL_GZ_X_LINE, COL_GZ_X_NEG)
-	set_item(2, "X", -vx_x, -vx_y, -depth_x, false, COL_GZ_X, COL_GZ_X_LINE, COL_GZ_X_NEG)
-	set_item(3, "Y", vy_x, vy_y, depth_y, true, COL_GZ_Y, COL_GZ_Y_LINE, COL_GZ_Y_NEG)
-	set_item(4, "Y", -vy_x, -vy_y, -depth_y, false, COL_GZ_Y, COL_GZ_Y_LINE, COL_GZ_Y_NEG)
-	set_item(5, "Z", vz_x, vz_y, depth_z, true, COL_GZ_Z, COL_GZ_Z_LINE, COL_GZ_Z_NEG)
-	set_item(6, "Z", -vz_x, -vz_y, -depth_z, false, COL_GZ_Z, COL_GZ_Z_LINE, COL_GZ_Z_NEG)
+	set_item(1, "X", vx_x, vx_y, depth_x, true, col_gz_x, col_gz_x_line, col_gz_x_neg)
+	set_item(2, "X", -vx_x, -vx_y, -depth_x, false, col_gz_x, col_gz_x_line, col_gz_x_neg)
+	set_item(3, "Y", vy_x, vy_y, depth_y, true, col_gz_y, col_gz_y_line, col_gz_y_neg)
+	set_item(4, "Y", -vy_x, -vy_y, -depth_y, false, col_gz_y, col_gz_y_line, col_gz_y_neg)
+	set_item(5, "Z", vz_x, vz_y, depth_z, true, col_gz_z, col_gz_z_line, col_gz_z_neg)
+	set_item(6, "Z", -vz_x, -vz_y, -depth_z, false, col_gz_z, col_gz_z_line, col_gz_z_neg)
 
 	table.sort(gizmo_items, function(a: GizmoItem, b: GizmoItem): boolean
 		return a.depth < b.depth
@@ -420,12 +409,12 @@ local function draw_gizmo(vp_w: number): (number, number)
 				end
 			end
 			if not overlaps then
-				scene.draw_text(tx, ty, it.name, COL_TEXT_BRIGHT, false)
+				scene.draw_text(tx, ty, it.name, col_text_bright, false)
 				table.insert(drawn_tx, tx)
 				table.insert(drawn_ty, ty)
 			end
 		else
-			scene.draw_circle_filled(px, py, 4.5, COL_GZ_DISC)
+			scene.draw_circle_filled(px, py, 4.5, col_gz_disc)
 			scene.draw_circle(px, py, 4.5, it.neg, 1.2)
 		end
 	end
@@ -496,16 +485,19 @@ local function draw_readout_card(vp_w: number, vp_h: number, active_slab: number
 	local card_x, card_y, card_w, card_h = readout_card_geometry(vp_w, vp_h, active_slab, is_pinned)
 	local pad = 12.0
 	local inner_w = card_w - pad * 2.0
-	local border_col = if is_pinned then COL_BRONZE else COL_BORDER
+	local col_bronze = theme.accent
+	local col_text_muted = theme.secondary
+	local col_text_faint = theme.faint
+	local border_col = if is_pinned then col_bronze else theme.rule
 
-	scene.draw_rect_filled(card_x, card_y, card_w, card_h, COL_BG_CARD)
+	scene.draw_rect_filled(card_x, card_y, card_w, card_h, theme.with_alpha(theme.ground, 240))
 	scene.draw_rect(card_x, card_y, card_w, card_h, border_col, if is_pinned then 1.5 else 1.0)
 
 	local cur_y = card_y + 10.0
-	scene.draw_text(card_x + pad, cur_y, title, if is_pinned then COL_BRONZE else COL_TEXT_BRIGHT, false)
+	scene.draw_text(card_x + pad, cur_y, title, if is_pinned then col_bronze else theme.text, false)
 	cur_y += 18.0
 
-	scene.draw_text(card_x + pad, cur_y, sub, COL_TEXT_MUTED, false)
+	scene.draw_text(card_x + pad, cur_y, sub, col_text_muted, false)
 	cur_y += 20.0
 
 	if is_pinned then
@@ -513,7 +505,7 @@ local function draw_readout_card(vp_w: number, vp_h: number, active_slab: number
 		local tile_size = 128.0
 		local tile_x = card_x + math.floor((card_w - tile_size) * 0.5)
 		local tile_y = cur_y
-		scene.draw_rect_filled(tile_x, tile_y, tile_size, tile_size, COL_BG_SUBTLE)
+		scene.draw_rect_filled(tile_x, tile_y, tile_size, tile_size, theme.with_alpha(theme.plate, 235))
 		if has_tile and cached_tile_slab == active_slab and cached_tile_res == res then
 			local cell = tile_size / res
 			local draw_sz = cell + 0.35
@@ -532,11 +524,11 @@ local function draw_readout_card(vp_w: number, vp_h: number, active_slab: number
 				tile_x + (tile_size - mw) * 0.5,
 				tile_y + tile_size * 0.5 - 7.0,
 				msg,
-				COL_TEXT_FAINT,
+				col_text_faint,
 				false
 			)
 		end
-		scene.draw_rect(tile_x, tile_y, tile_size, tile_size, COL_BRONZE_DIM, 1.0)
+		scene.draw_rect(tile_x, tile_y, tile_size, tile_size, theme.with_alpha(col_bronze, 150), 1.0)
 		cur_y = tile_y + tile_size + 10.0
 	end
 
@@ -545,14 +537,14 @@ local function draw_readout_card(vp_w: number, vp_h: number, active_slab: number
 	cur_y += 12.0
 
 	local p99_w = ui.text_width(p99_s, true)
-	scene.draw_text(card_x + pad, cur_y, p1_s, COL_TEXT_MUTED, true)
-	scene.draw_text(card_x + card_w - pad - p99_w, cur_y, p99_s, COL_TEXT_MUTED, true)
+	scene.draw_text(card_x + pad, cur_y, p1_s, col_text_muted, true)
+	scene.draw_text(card_x + card_w - pad - p99_w, cur_y, p99_s, col_text_muted, true)
 	cur_y += 18.0
 
-	scene.draw_text(card_x + pad, cur_y, summary, COL_TEXT_ATTN, false)
+	scene.draw_text(card_x + pad, cur_y, summary, theme.with_alpha(theme.text, 230), false)
 	cur_y += 18.0
 
-	scene.draw_text(card_x + pad, cur_y + 2.0, hint, COL_TEXT_FAINT, false)
+	scene.draw_text(card_x + pad, cur_y + 2.0, hint, col_text_faint, false)
 end
 
 -- ---- Two-column de-overlapped knee-leader labels ----
@@ -627,6 +619,11 @@ local function draw_labels(
 			end
 		end
 	end
+
+	local col_bronze = theme.accent
+	local col_text_attn = theme.with_alpha(theme.text, 230)
+	local col_text_muted = theme.secondary
+	local col_leader = theme.with_alpha(theme.rule, 230)
 
 	local function layout_column(entries: { LabelEntry }, is_left: boolean): ()
 		if #entries == 0 then
@@ -706,10 +703,10 @@ local function draw_labels(
 			local i1 = e.idx0 + 1
 			local is_active = (e.idx0 == selected_slab) or (e.idx0 == hovered_slab)
 			local text_col = if is_active
-				then COL_BRONZE
-				elseif SLAB_ATTN[i1] > 0 then COL_TEXT_ATTN
-				else COL_TEXT_MUTED
-			local line_col = if is_active then COL_BRONZE else COL_LEADER
+				then col_bronze
+				elseif SLAB_ATTN[i1] > 0 then col_text_attn
+				else col_text_muted
+			local line_col = if is_active then col_bronze else col_leader
 
 			local ty = math.clamp(e.y - lh * 0.5, 4.0, math.max(4.0, vp_h - lh - 4.0))
 			local row_col_x = col_x
@@ -745,11 +742,11 @@ local function draw_labels(
 	if has_mid_below then
 		local i1 = 10
 		local is_active = (9 == selected_slab) or (9 == hovered_slab)
-		local text_col = if is_active then COL_BRONZE else COL_TEXT_ATTN
+		local text_col = if is_active then col_bronze else col_text_attn
 		local tw = ui.text_width(SLAB_LABELS[i1], false)
 		local tx = math.clamp(mid_ax - tw * 0.5, 8.0, math.max(8.0, vp_w - tw - 8.0))
 		local ty = math.clamp(mid_ay + 12.0, 4.0, math.max(4.0, vp_h - lh - 6.0))
-		scene.draw_line(mid_ax, mid_ay + 3.0, mid_ax, ty - 2.0, if is_active then COL_BRONZE else COL_LEADER, 1.0)
+		scene.draw_line(mid_ax, mid_ay + 3.0, mid_ax, ty - 2.0, if is_active then col_bronze else col_leader, 1.0)
 		scene.draw_text(tx, ty, SLAB_LABELS[i1], text_col, false)
 		label_hit_x[i1] = tx - 3.0
 		label_hit_y[i1] = ty - 2.0
@@ -781,8 +778,13 @@ local function draw_scrub_canvas(w: number, h: number, cur: CursorInfo): ()
 	local track_y = 44.0
 	local track_h = 8.0
 
-	canvas.rounded_rect_filled(0.0, 0.0, w, h, 4.0, COL_BG_SUBTLE)
-	canvas.rounded_rect(0.0, 0.0, w, h, 4.0, COL_BORDER_SOFT, 1.0)
+	local col_bronze = theme.accent
+	local col_text_bright = theme.text
+	local col_border = theme.rule
+	local col_text_faint = theme.faint
+
+	canvas.rounded_rect_filled(0.0, 0.0, w, h, 4.0, theme.with_alpha(theme.plate, 235))
+	canvas.rounded_rect(0.0, 0.0, w, h, 4.0, theme.rule_faint, 1.0)
 
 	local first_s = math.max(1, cur.first)
 	local latest_s = math.max(first_s, cur.latest)
@@ -799,10 +801,10 @@ local function draw_scrub_canvas(w: number, h: number, cur: CursorInfo): ()
 		t_val,
 		startup_tag
 	)
-	canvas.text(pad_x, 12.0, header, COL_TEXT_BRIGHT, false)
+	canvas.text(pad_x, 12.0, header, col_text_bright, false)
 
 	local mode_txt = if cur.live then "LIVE" else "SCRUB"
-	local mode_col = if cur.live then COL_LIVE_TEAL else COL_BRONZE
+	local mode_col = if cur.live then theme.series_color(2) else col_bronze
 	local mode_w = ui.text_width(mode_txt, true)
 	canvas.text(w - pad_x - mode_w, 12.0, mode_txt, mode_col, true)
 
@@ -810,8 +812,8 @@ local function draw_scrub_canvas(w: number, h: number, cur: CursorInfo): ()
 	local frac = math.clamp((cur_s - first_s) / span, 0.0, 1.0)
 
 	-- Track background and bronze fill.
-	canvas.rounded_rect_filled(track_x, track_y, track_w, track_h, 4.0, COL_TRACK_BG)
-	canvas.rounded_rect_filled(track_x, track_y, math.max(6.0, track_w * frac), track_h, 4.0, COL_BRONZE)
+	canvas.rounded_rect_filled(track_x, track_y, track_w, track_h, 4.0, theme.plate_hover)
+	canvas.rounded_rect_filled(track_x, track_y, math.max(6.0, track_w * frac), track_h, 4.0, col_bronze)
 
 	-- Tick marks along available evaluations.
 	local tick_labels = { first_s, math.floor((first_s + latest_s) * 0.5), latest_s }
@@ -819,18 +821,18 @@ local function draw_scrub_canvas(w: number, h: number, cur: CursorInfo): ()
 		local tv = tick_labels[k]
 		local tf = math.clamp((tv - first_s) / span, 0.0, 1.0)
 		local tx = track_x + tf * track_w
-		canvas.line(tx, track_y + track_h + 2.0, tx, track_y + track_h + 6.0, COL_BORDER, 1.0)
+		canvas.line(tx, track_y + track_h + 2.0, tx, track_y + track_h + 6.0, col_border, 1.0)
 		local lbl = tostring(tv)
 		local lw = ui.text_width(lbl, true)
 		local lx = math.clamp(tx - lw * 0.5, pad_x, w - pad_x - lw)
-		canvas.text(lx, track_y + track_h + 8.0, lbl, COL_TEXT_FAINT, true)
+		canvas.text(lx, track_y + track_h + 8.0, lbl, col_text_faint, true)
 	end
 
 	-- Playhead handle.
 	local knob_x = track_x + frac * track_w
 	local knob_y = track_y + track_h * 0.5
-	canvas.circle_filled(knob_x, knob_y, 7.0, COL_TEXT_BRIGHT)
-	canvas.circle(knob_x, knob_y, 7.0, COL_BRONZE, 2.0)
+	canvas.circle_filled(knob_x, knob_y, 7.0, col_text_bright)
+	canvas.circle(knob_x, knob_y, 7.0, col_bronze, 2.0)
 
 	-- Interactive continuous scrubbing on click or drag inside the scrub area.
 	if cur.has_history and latest_s > first_s then
@@ -917,18 +919,18 @@ return {
 				})
 			else
 				canvas.begin("x0_placeholder", x0_size, x0_size)
-				canvas.rounded_rect_filled(0.0, 0.0, x0_size, x0_size, 3.0, COL_BG_SUBTLE)
-				canvas.rounded_rect(0.0, 0.0, x0_size, x0_size, 3.0, COL_BORDER, 1.0)
+				canvas.rounded_rect_filled(0.0, 0.0, x0_size, x0_size, 3.0, theme.with_alpha(theme.plate, 235))
+				canvas.rounded_rect(0.0, 0.0, x0_size, x0_size, 3.0, theme.rule, 1.0)
 				local msg = "Predicted x0"
 				local mw = ui.text_width(msg, false)
-				canvas.text((x0_size - mw) * 0.5, x0_size * 0.5 - 7.0, msg, COL_TEXT_FAINT, false)
+				canvas.text((x0_size - mw) * 0.5, x0_size * 0.5 - 7.0, msg, theme.faint, false)
 				canvas.finish()
 			end
 		end)
 
-		ui.same_line(0.0, 14.0)
+		ui.same_line(0.0, theme.pad)
 
-		local right_w = math.max(260.0, stage_w - x0_size - 16.0)
+		local right_w = math.max(260.0, stage_w - x0_size - theme.pad - 4.0)
 		ui.group(function()
 			draw_scrub_canvas(right_w, 84.0, cur)
 			ui.spacing()
@@ -941,7 +943,7 @@ return {
 			end
 			if selected_slab >= 0 then
 				if has_row_btn then
-					ui.same_line(0.0, 12.0)
+					ui.same_line(0.0, theme.pad)
 				end
 				if ui.button("Clear Pin", 82.0, 26.0) then
 					selected_slab = -1
@@ -951,7 +953,7 @@ return {
 				has_row_btn = true
 			end
 			if has_row_btn then
-				ui.same_line(0.0, 14.0)
+				ui.same_line(0.0, theme.pad)
 			end
 			ui.text_muted("Bold frame: cross-attention · Bronze: selected · Drag to orbit")
 		end)
@@ -980,7 +982,7 @@ return {
 				xs = BOUNDS_XS,
 				ys = BOUNDS_YS,
 				zs = BOUNDS_ZS,
-				color = theme.rgba(0, 0, 0, 0),
+				color = theme.with_alpha(theme.deep, 0),
 				width = 1.0,
 			})
 
@@ -988,7 +990,7 @@ return {
 				16.0,
 				12.0,
 				"Stable Diffusion 1.5 U-Net · Channel L2 norm across 18 slabs and 12 skips",
-				COL_TEXT_ATTN,
+				theme.with_alpha(theme.text, 230),
 				false
 			)
 

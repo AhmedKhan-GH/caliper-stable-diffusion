@@ -108,7 +108,7 @@ bind = { fork_lora_norm_steps = "fork_lora_norm_steps", fork_lora_norms = "fork_
 [[program]]
 id = "finetune_stage"
 title = "Fine-Tune Stage"
-piece = { from = "workspace", name = "finetune_stage", version = 1, hash = "sha256:97e4a53f51880cdee5b4d432f5324efcd63e30b511c417ea501a064373a1d2fe" }
+piece = { from = "workspace", name = "finetune_stage", version = 1, hash = "sha256:1d468dbf3026a42fe011c246a37e2a734dae95abbb4c9b7fd8e76af00df54bd0" }
 panel = "finetune"
 
 [layout]
