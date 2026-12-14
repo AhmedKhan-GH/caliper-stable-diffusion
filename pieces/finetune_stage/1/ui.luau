@@ -16,33 +16,7 @@ local DEFAULT_FORK_STEP = 800
 local LOSS_EMA_ALPHA = 0.03
 local LOSS_Y_MAX = 0.50
 
--- Sternbild warm dark surfaces & semantic run accents.
-local COL_STAGE_DEEP = theme.rgba(18, 17, 15, 255)
-local COL_BG_CARD = theme.rgba(24, 23, 21, 245)
-local COL_BG_SUBTLE = theme.rgba(30, 29, 25, 238)
-local COL_BG_PILL = theme.rgba(20, 19, 17, 228)
-local COL_BORDER = theme.rgba(61, 60, 57, 255)
-local COL_BORDER_SOFT = theme.rgba(48, 47, 43, 255)
-local COL_TRACK_BG = theme.rgba(42, 41, 37, 255)
-local COL_GRID = theme.rgba(46, 45, 41, 180)
-
-local COL_PARENT = theme.rgba(70, 119, 173, 255)        -- #4677ad steel blue
-local COL_PARENT_TEXT = theme.rgba(124, 168, 217, 255)  -- #7ca8d9 legible steel blue on dark
-local COL_PARENT_SOFT = theme.rgba(70, 119, 173, 185)
-local COL_FORK = theme.rgba(60, 169, 156, 255)          -- #3ca99c seafoam teal
-local COL_FORK_TEXT = theme.rgba(88, 199, 186, 255)     -- #58c7ba legible teal on dark
-local COL_FORK_SOFT = theme.rgba(60, 169, 156, 185)
-local COL_BRONZE = theme.rgba(179, 139, 89, 255)        -- #b38b59 warm bronze
-local COL_BRONZE_TEXT = theme.rgba(209, 169, 116, 255)  -- #d1a974 legible bronze on dark
-local COL_BRONZE_DIM = theme.rgba(179, 139, 89, 150)
-local COL_BRONZE_FILL = theme.rgba(52, 42, 30, 232)
-
-local COL_TEXT_BRIGHT = theme.rgba(239, 236, 231, 255)  -- #efece7
-local COL_TEXT_ATTN = theme.rgba(213, 212, 208, 255)    -- #d5d4d0
-local COL_TEXT_MUTED = theme.rgba(165, 164, 162, 255)   -- #a5a4a2
-local COL_TEXT_FAINT = theme.rgba(124, 122, 118, 255)   -- #7c7a76
-local COL_CROSS_SHADOW = theme.rgba(12, 11, 10, 185)
-local COL_CROSS_INK = theme.rgba(239, 236, 231, 215)
+-- Semantic palette tokens are read from Sternbild's live `theme` roles inside draw callbacks.
 
 -- Card world coordinates inside the pan_zoom hero viewport.
 -- Each card is 1.0 x 1.0 in world space with a 0.085 center gutter.
@@ -61,7 +35,7 @@ local POINT_RADIUS_WORLD = CELL_WORLD * 0.75 -- covers 1x1 texel square includin
 local pts_xs: { number } = table.create(TOTAL_POINTS, 0.0)
 local pts_ys: { number } = table.create(TOTAL_POINTS, 0.0)
 local pts_radii: { number } = table.create(TOTAL_POINTS, POINT_RADIUS_WORLD)
-local pts_cols: { number } = table.create(TOTAL_POINTS, COL_STAGE_DEEP)
+local pts_cols: { number } = table.create(TOTAL_POINTS, theme.deep)
 local grid_initialized = false
 
 -- Module-local cached parent RGB bytes (3 * 16384) so dimming for pre-fork costs zero re-reads.
@@ -256,12 +230,13 @@ end
 local function write_right_prefork_from_parent(): ()
 	if not has_parent_pixels then
 		if cached_right_mode ~= "empty" then
+			local col_empty = theme.with_alpha(theme.plate, 238)
 			for i = 1, PIXELS_PER_IMG, 4 do
 				local o = PIXELS_PER_IMG + i
-				pts_cols[o] = COL_BG_SUBTLE
-				pts_cols[o + 1] = COL_BG_SUBTLE
-				pts_cols[o + 2] = COL_BG_SUBTLE
-				pts_cols[o + 3] = COL_BG_SUBTLE
+				pts_cols[o] = col_empty
+				pts_cols[o + 1] = col_empty
+				pts_cols[o + 2] = col_empty
+				pts_cols[o + 3] = col_empty
 			end
 			cached_right_mode = "empty"
 			cached_right_sig = -1.0
@@ -751,24 +726,26 @@ local function draw_header(
 	is_live_follow: boolean
 ): ()
 	canvas.begin("ft_header", w, h)
-	canvas.rect_filled(0.0, 0.0, w, h, COL_BG_CARD)
-	canvas.line(0.0, h - 1.0, w, h - 1.0, COL_BORDER_SOFT, 1.0)
+	local col_bronze = theme.accent
+	local col_fork = theme.series_color(2)
+	canvas.rect_filled(0.0, 0.0, w, h, theme.with_alpha(theme.ground, 245))
+	canvas.line(0.0, h - 1.0, w, h - 1.0, theme.rule_faint, 1.0)
 
 	local pad_x = 16.0
 	local status_str: string
 	local status_col: number
 	if not has_fork then
 		status_str = string.format("Step %d / %d · PRE-FORK", shown_step, max_step)
-		status_col = COL_BRONZE
+		status_col = col_bronze
 	elseif shown_step < fork_step then
 		status_str = string.format("Step %d / %d · PRE-FORK", shown_step, max_step)
-		status_col = COL_BRONZE
+		status_col = col_bronze
 	elseif is_live_follow then
 		status_str = string.format("Step %d / %d · LATEST", shown_step, max_step)
-		status_col = COL_FORK
+		status_col = col_fork
 	else
 		status_str = string.format("Step %d / %d · POST-FORK", shown_step, max_step)
-		status_col = COL_FORK
+		status_col = col_fork
 	end
 
 	local sw, sh = canvas.text_size(status_str, true)
@@ -776,20 +753,20 @@ local function draw_header(
 	local pill_h = sh + 8.0
 	local pill_x = w - pad_x - pill_w
 	local pill_y = math.floor((h - pill_h) * 0.5)
-	canvas.rounded_rect_filled(pill_x, pill_y, pill_w, pill_h, 3.0, COL_BG_SUBTLE)
+	canvas.rounded_rect_filled(pill_x, pill_y, pill_w, pill_h, 3.0, theme.with_alpha(theme.plate, 238))
 	canvas.rounded_rect(pill_x, pill_y, pill_w, pill_h, 3.0, status_col, 1.0)
 	canvas.text(pill_x + 9.0, pill_y + 4.0, status_str, status_col, true)
 
 	local max_left_w = math.max(120.0, pill_x - pad_x - 16.0)
 	local q_txt = fit_text_width("What did the fork change in what the model draws?", false, max_left_w)
-	canvas.text(pad_x, 7.0, q_txt, COL_TEXT_BRIGHT, false)
+	canvas.text(pad_x, 7.0, q_txt, theme.text, false)
 
 	local sub_txt = fit_text_width(
 		'Prompt: "a coral reef, underwater photograph, soft light" · seed 42 · 50 steps',
 		false,
 		max_left_w
 	)
-	canvas.text(pad_x, 26.0, sub_txt, COL_TEXT_MUTED, false)
+	canvas.text(pad_x, 26.0, sub_txt, theme.secondary, false)
 
 	canvas.finish()
 end
@@ -808,7 +785,15 @@ local function draw_card_headers(
 	fork_norm: number?
 ): ()
 	local inp = canvas.begin("ft_card_headers", w, h)
-	canvas.rect_filled(0.0, 0.0, w, h, COL_STAGE_DEEP)
+	local col_parent = theme.series_color(1)
+	local col_fork = theme.series_color(2)
+	local col_bronze = theme.accent
+	local col_bronze_fill = theme.with_alpha(col_bronze, 48)
+	local col_bg_subtle = theme.with_alpha(theme.plate, 238)
+	local col_text_bright = theme.text
+	local col_text_muted = theme.secondary
+
+	canvas.rect_filled(0.0, 0.0, w, h, theme.deep)
 
 	local lw = math.max(120.0, lx1 - lx0)
 	local rw = math.max(120.0, rx1 - rx0)
@@ -816,7 +801,7 @@ local function draw_card_headers(
 	local bar_h = h - 10.0
 
 	-- Left card header: Parent
-	canvas.rect_filled(lx0, top_y, 3.0, bar_h, COL_PARENT)
+	canvas.rect_filled(lx0, top_y, 3.0, bar_h, col_parent)
 	local p_prefix = "LoRA ‖ΔW‖_F = "
 	local p_val_txt = if parent_norm ~= nil then fmt_norm(parent_norm) else "--"
 	local p_pw, _ = canvas.text_size(p_prefix, true)
@@ -825,14 +810,14 @@ local function draw_card_headers(
 	local p_left_max = math.max(0.0, lw - p_total_w - 22.0)
 	local p_title = fit_text_width("Parent · finetune-1 · lr = 1e-4", false, p_left_max)
 	if #p_title > 0 then
-		canvas.text(lx0 + 10.0, top_y + 2.0, p_title, COL_TEXT_BRIGHT, false)
+		canvas.text(lx0 + 10.0, top_y + 2.0, p_title, col_text_bright, false)
 	end
-	canvas.text(lx1 - p_total_w, top_y + 3.0, p_prefix, COL_TEXT_MUTED, true)
-	canvas.text(lx1 - p_vw, top_y + 3.0, p_val_txt, COL_PARENT_TEXT, true)
+	canvas.text(lx1 - p_total_w, top_y + 3.0, p_prefix, col_text_muted, true)
+	canvas.text(lx1 - p_vw, top_y + 3.0, p_val_txt, col_parent, true)
 
 	-- Right card header: Fork
 	local post_fork = has_fork and shown_step >= fork_step
-	local accent = if post_fork then COL_FORK else COL_BRONZE
+	local accent = if post_fork then col_fork else col_bronze
 	canvas.rect_filled(rx0, top_y, 3.0, bar_h, accent)
 
 	if not has_fork then
@@ -851,13 +836,13 @@ local function draw_card_headers(
 			math.max(0.0, btn_x - rx0 - 18.0)
 		)
 		if #wait_txt > 0 then
-			canvas.text(rx0 + 10.0, top_y + 2.0, wait_txt, COL_TEXT_MUTED, false)
+			canvas.text(rx0 + 10.0, top_y + 2.0, wait_txt, col_text_muted, false)
 		end
 
-		local btn_bg = if btn_hov then COL_BRONZE_FILL else COL_BG_SUBTLE
+		local btn_bg = if btn_hov then col_bronze_fill else col_bg_subtle
 		canvas.rounded_rect_filled(btn_x, btn_y, btn_w, btn_h, 3.0, btn_bg)
-		canvas.rounded_rect(btn_x, btn_y, btn_w, btn_h, 3.0, COL_BRONZE, if btn_hov then 1.5 else 1.0)
-		canvas.text(btn_x + 10.0, btn_y + 4.0, btn_label, COL_BRONZE_TEXT, false)
+		canvas.rounded_rect(btn_x, btn_y, btn_w, btn_h, 3.0, col_bronze, if btn_hov then 1.5 else 1.0)
+		canvas.text(btn_x + 10.0, btn_y + 4.0, btn_label, col_bronze, false)
 
 		if inp.clicked and btn_hov and not fork_requested then
 			fork_requested = true
@@ -880,9 +865,9 @@ local function draw_card_headers(
 			r_left_max
 		)
 		if #r_title > 0 then
-			canvas.text(rx0 + 10.0, top_y + 2.0, r_title, COL_TEXT_MUTED, false)
+			canvas.text(rx0 + 10.0, top_y + 2.0, r_title, col_text_muted, false)
 		end
-		canvas.text(rx1 - rrw, top_y + 3.0, r_right_txt, COL_BRONZE_TEXT, true)
+		canvas.text(rx1 - rrw, top_y + 3.0, r_right_txt, col_bronze, true)
 	else
 		local f_prefix = "LoRA ‖ΔW‖_F = "
 		local f_val_txt: string
@@ -904,10 +889,10 @@ local function draw_card_headers(
 			r_left_max
 		)
 		if #r_title > 0 then
-			canvas.text(rx0 + 10.0, top_y + 2.0, r_title, COL_TEXT_BRIGHT, false)
+			canvas.text(rx0 + 10.0, top_y + 2.0, r_title, col_text_bright, false)
 		end
-		canvas.text(rx1 - f_total_w, top_y + 3.0, f_prefix, COL_TEXT_MUTED, true)
-		canvas.text(rx1 - f_vw, top_y + 3.0, f_val_txt, COL_FORK_TEXT, true)
+		canvas.text(rx1 - f_total_w, top_y + 3.0, f_prefix, col_text_muted, true)
+		canvas.text(rx1 - f_vw, top_y + 3.0, f_val_txt, col_fork, true)
 	end
 
 	canvas.finish()
@@ -918,10 +903,11 @@ local function draw_bezel_and_frame(x0: number, y0: number, x1: number, y1: numb
 	local mask = 8.0
 	local cw = x1 - x0
 	local ch = y1 - y0
-	scene.draw_rect_filled(x0 - mask, y0 - mask, cw + mask * 2.0, mask, COL_STAGE_DEEP)
-	scene.draw_rect_filled(x0 - mask, y1, cw + mask * 2.0, mask, COL_STAGE_DEEP)
-	scene.draw_rect_filled(x0 - mask, y0, mask, ch, COL_STAGE_DEEP)
-	scene.draw_rect_filled(x1, y0, mask, ch, COL_STAGE_DEEP)
+	local col_deep = theme.deep
+	scene.draw_rect_filled(x0 - mask, y0 - mask, cw + mask * 2.0, mask, col_deep)
+	scene.draw_rect_filled(x0 - mask, y1, cw + mask * 2.0, mask, col_deep)
+	scene.draw_rect_filled(x0 - mask, y0, mask, ch, col_deep)
+	scene.draw_rect_filled(x1, y0, mask, ch, col_deep)
 	scene.draw_rect(x0, y0, cw, ch, border_col, thickness)
 end
 
@@ -937,6 +923,8 @@ local function draw_synced_crosshair(
 	local cy = y0 + v * side
 	local arm = 12.0
 	local gap = 5.0
+	local col_shadow = theme.with_alpha(theme.deep, 185)
+	local col_ink = theme.with_alpha(theme.text, 215)
 
 	-- Horizontal ticks
 	local hx0 = math.max(x0 + 2.0, cx - arm)
@@ -944,12 +932,12 @@ local function draw_synced_crosshair(
 	local hx2 = math.min(x0 + side - 2.0, cx + gap)
 	local hx3 = math.min(x0 + side - 2.0, cx + arm)
 	if hx1 > hx0 then
-		scene.draw_line(hx0, cy, hx1, cy, COL_CROSS_SHADOW, 3.0)
-		scene.draw_line(hx0, cy, hx1, cy, COL_CROSS_INK, 1.2)
+		scene.draw_line(hx0, cy, hx1, cy, col_shadow, 3.0)
+		scene.draw_line(hx0, cy, hx1, cy, col_ink, 1.2)
 	end
 	if hx3 > hx2 then
-		scene.draw_line(hx2, cy, hx3, cy, COL_CROSS_SHADOW, 3.0)
-		scene.draw_line(hx2, cy, hx3, cy, COL_CROSS_INK, 1.2)
+		scene.draw_line(hx2, cy, hx3, cy, col_shadow, 3.0)
+		scene.draw_line(hx2, cy, hx3, cy, col_ink, 1.2)
 	end
 
 	-- Vertical ticks
@@ -958,16 +946,16 @@ local function draw_synced_crosshair(
 	local vy2 = math.min(y0 + side - 2.0, cy + gap)
 	local vy3 = math.min(y0 + side - 2.0, cy + arm)
 	if vy1 > vy0 then
-		scene.draw_line(cx, vy0, cx, vy1, COL_CROSS_SHADOW, 3.0)
-		scene.draw_line(cx, vy0, cx, vy1, COL_CROSS_INK, 1.2)
+		scene.draw_line(cx, vy0, cx, vy1, col_shadow, 3.0)
+		scene.draw_line(cx, vy0, cx, vy1, col_ink, 1.2)
 	end
 	if vy3 > vy2 then
-		scene.draw_line(cx, vy2, cx, vy3, COL_CROSS_SHADOW, 3.0)
-		scene.draw_line(cx, vy2, cx, vy3, COL_CROSS_INK, 1.2)
+		scene.draw_line(cx, vy2, cx, vy3, col_shadow, 3.0)
+		scene.draw_line(cx, vy2, cx, vy3, col_ink, 1.2)
 	end
 
-	scene.draw_circle(cx, cy, 4.5, COL_CROSS_SHADOW, 2.5)
-	scene.draw_circle(cx, cy, 4.5, COL_BRONZE, 1.2)
+	scene.draw_circle(cx, cy, 4.5, col_shadow, 2.5)
+	scene.draw_circle(cx, cy, 4.5, theme.accent, 1.2)
 
 	if show_badge then
 		local px = math.clamp(math.floor(u * 255.0 + 0.5), 0, 255)
@@ -978,9 +966,9 @@ local function draw_synced_crosshair(
 		local bh = ui.text_line_height() + 6.0
 		local bx = x0 + side - bw - 8.0
 		local by = y0 + side - bh - 8.0
-		scene.draw_rect_filled(bx, by, bw, bh, COL_BG_PILL)
-		scene.draw_rect(bx, by, bw, bh, COL_BORDER, 1.0)
-		scene.draw_text(bx + 6.0, by + 3.0, txt, COL_TEXT_ATTN, true)
+		scene.draw_rect_filled(bx, by, bw, bh, theme.with_alpha(theme.ground, 228))
+		scene.draw_rect(bx, by, bw, bh, theme.rule, 1.0)
+		scene.draw_text(bx + 6.0, by + 3.0, txt, theme.with_alpha(theme.text, 230), true)
 	end
 end
 
@@ -996,8 +984,18 @@ local function draw_scrubber(
 	is_live_follow: boolean
 ): ()
 	local inp = canvas.begin("ft_scrubber", w, h)
-	canvas.rect_filled(0.0, 0.0, w, h, COL_BG_CARD)
-	canvas.line(0.0, 0.0, w, 0.0, COL_BORDER_SOFT, 1.0)
+	local col_bg_subtle = theme.with_alpha(theme.plate, 238)
+	local col_border = theme.rule
+	local col_parent = theme.series_color(1)
+	local col_fork = theme.series_color(2)
+	local col_fork_soft = theme.with_alpha(col_fork, 185)
+	local col_bronze = theme.accent
+	local col_bronze_fill = theme.with_alpha(col_bronze, 48)
+	local col_text_bright = theme.text
+	local col_text_faint = theme.faint
+
+	canvas.rect_filled(0.0, 0.0, w, h, theme.with_alpha(theme.ground, 245))
+	canvas.line(0.0, 0.0, w, 0.0, theme.rule_faint, 1.0)
 
 	local span = math.max(1.0, track_x1 - track_x0)
 	local denom = math.max(1.0, max_step)
@@ -1040,19 +1038,19 @@ local function draw_scrubber(
 		local py = 6.0
 		follow_x = px - 12.0
 		local fl_hov = inp.hovered and inp.x >= px and inp.x <= px + pill_w and inp.y >= py and inp.y <= py + pill_h
-		canvas.rounded_rect_filled(px, py, pill_w, pill_h, 3.0, if fl_hov then COL_BRONZE_FILL else COL_BG_SUBTLE)
-		canvas.rounded_rect(px, py, pill_w, pill_h, 3.0, COL_BRONZE, if fl_hov then 1.4 else 1.0)
-		canvas.text(px + 9.0, py + 3.0, fl_lbl, COL_BRONZE, false)
+		canvas.rounded_rect_filled(px, py, pill_w, pill_h, 3.0, if fl_hov then col_bronze_fill else col_bg_subtle)
+		canvas.rounded_rect(px, py, pill_w, pill_h, 3.0, col_bronze, if fl_hov then 1.4 else 1.0)
+		canvas.text(px + 9.0, py + 3.0, fl_lbl, col_bronze, false)
 		if inp.clicked and fl_hov then
 			follow_latest()
 		end
 	end
 
 	local fitted_sum = fit_text_width(summary, false, math.max(120.0, follow_x - track_x0))
-	canvas.text(track_x0, 9.0, fitted_sum, COL_TEXT_ATTN, false)
+	canvas.text(track_x0, 9.0, fitted_sum, theme.with_alpha(col_text_bright, 230), false)
 
 	-- Track background
-	canvas.rounded_rect_filled(track_x0, track_y - 3.0, span, 6.0, 3.0, COL_TRACK_BG)
+	canvas.rounded_rect_filled(track_x0, track_y - 3.0, span, 6.0, 3.0, theme.plate_hover)
 
 	-- Filled progress bar: parent blue up to fork_step, fork teal after fork_step.
 	local cur_t = math.clamp(shown_step / denom, 0.0, 1.0)
@@ -1064,11 +1062,11 @@ local function draw_scrubber(
 		if has_fork and shown_step > fork_step then
 			local blue_end = math.max(track_x0, math.min(cur_x, fork_x))
 			if blue_end > track_x0 + 1.0 then
-				canvas.rounded_rect_filled(track_x0, track_y - 3.0, blue_end - track_x0, 6.0, 3.0, COL_PARENT)
+				canvas.rounded_rect_filled(track_x0, track_y - 3.0, blue_end - track_x0, 6.0, 3.0, col_parent)
 			end
-			canvas.rounded_rect_filled(blue_end, track_y - 3.0, cur_x - blue_end, 6.0, 3.0, COL_FORK)
+			canvas.rounded_rect_filled(blue_end, track_y - 3.0, cur_x - blue_end, 6.0, 3.0, col_fork)
 		else
-			canvas.rounded_rect_filled(track_x0, track_y - 3.0, cur_x - track_x0, 6.0, 3.0, COL_PARENT)
+			canvas.rounded_rect_filled(track_x0, track_y - 3.0, cur_x - track_x0, 6.0, 3.0, col_parent)
 		end
 	end
 
@@ -1077,41 +1075,41 @@ local function draw_scrubber(
 		local st = merged_steps[i]
 		local tx = track_x0 + math.clamp(st / denom, 0.0, 1.0) * span
 		local is_f = has_fork and st >= fork_step
-		local dot_col = if st <= shown_step then COL_TEXT_BRIGHT else (if is_f then COL_FORK_SOFT else COL_BORDER)
+		local dot_col = if st <= shown_step then col_text_bright else (if is_f then col_fork_soft else col_border)
 		canvas.circle_filled(tx, track_y, 2.0, dot_col)
 	end
 
 	-- Bronze fork boundary vertical tick + compact "fork <step>" badge
-	canvas.line(fork_x, track_y - 11.0, fork_x, track_y + 11.0, COL_BRONZE, 2.0)
+	canvas.line(fork_x, track_y - 11.0, fork_x, track_y + 11.0, col_bronze, 2.0)
 	local fork_badge = string.format("fork %d", fork_step)
 	local fbw, fbh = canvas.text_size(fork_badge, true)
 	local fbx = math.clamp(fork_x - fbw * 0.5, track_x0 + 36.0, track_x1 - fbw - 42.0)
 	local fby = track_y + 12.0
-	canvas.rounded_rect_filled(fbx - 5.0, fby - 1.0, fbw + 10.0, fbh + 3.0, 2.5, COL_BRONZE_FILL)
-	canvas.rounded_rect(fbx - 5.0, fby - 1.0, fbw + 10.0, fbh + 3.0, 2.5, COL_BRONZE, 1.0)
-	canvas.text(fbx, fby + 0.5, fork_badge, COL_BRONZE, true)
+	canvas.rounded_rect_filled(fbx - 5.0, fby - 1.0, fbw + 10.0, fbh + 3.0, 2.5, col_bronze_fill)
+	canvas.rounded_rect(fbx - 5.0, fby - 1.0, fbw + 10.0, fbh + 3.0, 2.5, col_bronze, 1.0)
+	canvas.text(fbx, fby + 0.5, fork_badge, col_bronze, true)
 
 	-- End & midpoint step axis labels (skip mid label if close to fork badge to guarantee zero overlap).
 	local lbl_y = track_y + 13.0
-	canvas.text(track_x0, lbl_y, "0", COL_TEXT_FAINT, true)
+	canvas.text(track_x0, lbl_y, "0", col_text_faint, true)
 	local end_lbl = string.format("%d", max_step)
 	local end_w, _ = canvas.text_size(end_lbl, true)
-	canvas.text(track_x1 - end_w, lbl_y, end_lbl, COL_TEXT_FAINT, true)
+	canvas.text(track_x1 - end_w, lbl_y, end_lbl, col_text_faint, true)
 
 	local mid_step = math.floor(max_step * 0.5 + 0.5)
 	local mid_lbl = string.format("%d", mid_step)
 	local mid_w, _ = canvas.text_size(mid_lbl, true)
 	local mid_x = track_x0 + 0.5 * span - mid_w * 0.5
 	if (mid_x + mid_w + 10.0 < fbx - 5.0) or (mid_x > fbx + fbw + 15.0) then
-		canvas.text(mid_x, lbl_y, mid_lbl, COL_TEXT_FAINT, true)
+		canvas.text(mid_x, lbl_y, mid_lbl, col_text_faint, true)
 	end
 
 	-- Scrub thumb
-	local thumb_col = if has_fork and shown_step >= fork_step then COL_FORK else COL_BRONZE
+	local thumb_col = if has_fork and shown_step >= fork_step then col_fork else col_bronze
 	if scrub_dragging then
 		canvas.circle_filled(cur_x, track_y, 10.0, theme.with_alpha(thumb_col, 70))
 	end
-	canvas.circle_filled(cur_x, track_y, 6.5, COL_TEXT_BRIGHT)
+	canvas.circle_filled(cur_x, track_y, 6.5, col_text_bright)
 	canvas.circle(cur_x, track_y, 6.5, thumb_col, 2.0)
 
 	-- Continuous click & drag scrubbing
@@ -1141,8 +1139,14 @@ local function draw_loss_sparkline(
 	has_fork: boolean
 ): ()
 	local inp = canvas.begin("ft_loss_strip", w, h)
-	canvas.rect_filled(0.0, 0.0, w, h, COL_BG_CARD)
-	canvas.line(0.0, 0.0, w, 0.0, COL_BORDER_SOFT, 1.0)
+	local col_border_soft = theme.rule_faint
+	local col_parent = theme.series_color(1)
+	local col_fork = theme.series_color(2)
+	local col_bronze_dim = theme.with_alpha(theme.accent, 150)
+	local col_text_faint = theme.faint
+
+	canvas.rect_filled(0.0, 0.0, w, h, theme.with_alpha(theme.ground, 245))
+	canvas.line(0.0, 0.0, w, 0.0, col_border_soft, 1.0)
 
 	-- Compact header readout
 	local p_val = lookup_ema_at_step(parent_ema_x, parent_ema_y, shown_step)
@@ -1165,8 +1169,8 @@ local function draw_loss_sparkline(
 		false,
 		title_max
 	)
-	canvas.text(track_x0, 6.0, title_txt, COL_TEXT_FAINT, false)
-	canvas.text(track_x1 - rw, 6.0, readout, COL_TEXT_MUTED, true)
+	canvas.text(track_x0, 6.0, title_txt, col_text_faint, false)
+	canvas.text(track_x1 - rw, 6.0, readout, theme.secondary, true)
 
 	-- Sparkline plot box aligned horizontally with scrub track above
 	local plot_y0 = 25.0
@@ -1175,12 +1179,12 @@ local function draw_loss_sparkline(
 	local span = math.max(1.0, track_x1 - track_x0)
 	local denom = math.max(1.0, max_step)
 
-	canvas.rect_filled(track_x0, plot_y0, span, plot_h, COL_STAGE_DEEP)
-	canvas.rect(track_x0, plot_y0, span, plot_h, COL_BORDER_SOFT, 1.0)
+	canvas.rect_filled(track_x0, plot_y0, span, plot_h, theme.deep)
+	canvas.rect(track_x0, plot_y0, span, plot_h, col_border_soft, 1.0)
 
 	-- Horizontal grid & quiet Y ticks (0.50, 0.25, 0.00)
 	local y_mid = plot_y0 + plot_h * 0.5
-	canvas.line(track_x0 + 1.0, y_mid, track_x1 - 1.0, y_mid, COL_GRID, 1.0)
+	canvas.line(track_x0 + 1.0, y_mid, track_x1 - 1.0, y_mid, theme.with_alpha(col_border_soft, 180), 1.0)
 
 	local tick_r = track_x0 - 6.0
 	if tick_r >= 32.0 then
@@ -1188,11 +1192,11 @@ local function draw_loss_sparkline(
 		local t_mid = "0.25"
 		local t_bot = "0.00"
 		local tw0, th0 = canvas.text_size(t_top, true)
-		canvas.text(math.max(4.0, tick_r - tw0), plot_y0 - 2.0, t_top, COL_TEXT_FAINT, true)
+		canvas.text(math.max(4.0, tick_r - tw0), plot_y0 - 2.0, t_top, col_text_faint, true)
 		local tw1, _ = canvas.text_size(t_mid, true)
-		canvas.text(math.max(4.0, tick_r - tw1), y_mid - th0 * 0.5, t_mid, COL_TEXT_FAINT, true)
+		canvas.text(math.max(4.0, tick_r - tw1), y_mid - th0 * 0.5, t_mid, col_text_faint, true)
 		local tw2, _ = canvas.text_size(t_bot, true)
-		canvas.text(math.max(4.0, tick_r - tw2), plot_y1 - th0 + 1.0, t_bot, COL_TEXT_FAINT, true)
+		canvas.text(math.max(4.0, tick_r - tw2), plot_y1 - th0 + 1.0, t_bot, col_text_faint, true)
 	end
 
 	-- Dashed bronze vertical fork line
@@ -1201,7 +1205,7 @@ local function draw_loss_sparkline(
 	local dy = plot_y0 + 2.0
 	while dy < plot_y1 - 2.0 do
 		local y_end = math.min(plot_y1 - 2.0, dy + dash)
-		canvas.line(fork_x, dy, fork_x, y_end, COL_BRONZE_DIM, 1.2)
+		canvas.line(fork_x, dy, fork_x, y_end, col_bronze_dim, 1.2)
 		dy += dash * 2.0
 	end
 
@@ -1222,21 +1226,21 @@ local function draw_loss_sparkline(
 		end
 	end
 
-	draw_trace(parent_ema_x, parent_ema_y, COL_PARENT, 1.6)
+	draw_trace(parent_ema_x, parent_ema_y, col_parent, 1.6)
 	if has_fork and #fork_ema_x >= 2 then
-		draw_trace(fork_ema_x, fork_ema_y, COL_FORK, 1.8)
+		draw_trace(fork_ema_x, fork_ema_y, col_fork, 1.8)
 	end
 
 	-- Current selected_step cursor line + active dots
 	local cur_x = track_x0 + math.clamp(shown_step / denom, 0.0, 1.0) * span
-	canvas.line(cur_x, plot_y0 + 1.0, cur_x, plot_y1 - 1.0, theme.with_alpha(COL_TEXT_BRIGHT, 165), 1.2)
+	canvas.line(cur_x, plot_y0 + 1.0, cur_x, plot_y1 - 1.0, theme.with_alpha(theme.text, 165), 1.2)
 	if p_val ~= nil then
 		local py = plot_y1 - math.clamp(p_val / LOSS_Y_MAX, 0.0, 1.0) * plot_h
-		canvas.circle_filled(cur_x, py, 3.0, COL_PARENT)
+		canvas.circle_filled(cur_x, py, 3.0, col_parent)
 	end
 	if f_val ~= nil then
 		local fy = plot_y1 - math.clamp(f_val / LOSS_Y_MAX, 0.0, 1.0) * plot_h
-		canvas.circle_filled(cur_x, fy, 3.0, COL_FORK)
+		canvas.circle_filled(cur_x, fy, 3.0, col_fork)
 	end
 
 	-- Allow clicking/dragging directly on the loss sparkline to scrub the same shared step
@@ -1452,17 +1456,20 @@ return {
 					radii = pts_radii,
 				})
 			else
-				scene.draw_rect_filled(lx0, ly0, side_px, side_px, COL_BG_SUBTLE)
-				scene.draw_rect_filled(rx0, ry0, side_px, side_px, COL_BG_SUBTLE)
+				local col_bg_subtle = theme.with_alpha(theme.plate, 238)
+				local col_text_faint = theme.faint
+				scene.draw_rect_filled(lx0, ly0, side_px, side_px, col_bg_subtle)
+				scene.draw_rect_filled(rx0, ry0, side_px, side_px, col_bg_subtle)
 				local msg = fit_text_width("Waiting for fine-tune samples...", false, math.max(40.0, side_px - 24.0))
 				local mw = ui.text_width(msg, false)
-				scene.draw_text(lx0 + (side_px - mw) * 0.5, ly0 + side_px * 0.5 - 7.0, msg, COL_TEXT_FAINT, false)
-				scene.draw_text(rx0 + (side_px - mw) * 0.5, ry0 + side_px * 0.5 - 7.0, msg, COL_TEXT_FAINT, false)
+				scene.draw_text(lx0 + (side_px - mw) * 0.5, ly0 + side_px * 0.5 - 7.0, msg, col_text_faint, false)
+				scene.draw_text(rx0 + (side_px - mw) * 0.5, ry0 + side_px * 0.5 - 7.0, msg, col_text_faint, false)
 			end
 
 			-- Crisp bezel masks & semantic accent frames
-			draw_bezel_and_frame(lx0, ly0, lx1, ly1, COL_PARENT, 2.0)
-			local right_border = if post_fork then COL_FORK else COL_BRONZE
+			local col_bronze = theme.accent
+			draw_bezel_and_frame(lx0, ly0, lx1, ly1, theme.series_color(1), 2.0)
+			local right_border = if post_fork then theme.series_color(2) else col_bronze
 			draw_bezel_and_frame(rx0, ry0, rx1, ry1, right_border, if post_fork then 2.0 else 1.6)
 
 			-- Subtle bottom overlay pill on right card when scrubbed before the fork
@@ -1476,9 +1483,9 @@ return {
 				local pill_h = ui.text_line_height() + 10.0
 				local px = rx0 + (side_px - pill_w) * 0.5
 				local py = ry1 - pill_h - 12.0
-				scene.draw_rect_filled(px, py, pill_w, pill_h, COL_BG_PILL)
-				scene.draw_rect(px, py, pill_w, pill_h, COL_BRONZE, 1.0)
-				scene.draw_text(px + (pill_w - nw) * 0.5, py + 5.0, note, COL_BRONZE, false)
+				scene.draw_rect_filled(px, py, pill_w, pill_h, theme.with_alpha(theme.ground, 228))
+				scene.draw_rect(px, py, pill_w, pill_h, col_bronze, 1.0)
+				scene.draw_text(px + (pill_w - nw) * 0.5, py + 5.0, note, col_bronze, false)
 			end
 
 			-- Synced (u, v) hover crosshair across both images
