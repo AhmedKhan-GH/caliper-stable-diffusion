@@ -15,38 +15,7 @@ local STACK_STEP_Y = 0.33
 local FOCUS_LIFT_SELF = 0.14
 local FOCUS_LIFT_ABOVE = 0.09
 
--- Palette tokens matching site/attribution-view.js and Caliper's warm dark surfaces.
-local COL_STAGE_DEEP = theme.rgba(18, 17, 15, 255)
-local COL_BG_CARD = theme.rgba(24, 23, 21, 242)
-local COL_BG_SUBTLE = theme.rgba(30, 29, 25, 235)
-local COL_BG_CHIP = theme.rgba(34, 33, 29, 225)
-local COL_BG_CHIP_ACTIVE = theme.rgba(58, 47, 34, 238)
-local COL_BORDER = theme.rgba(61, 60, 57, 255)
-local COL_BORDER_SOFT = theme.rgba(57, 56, 52, 255)
-local COL_LEADER = theme.rgba(72, 69, 64, 230)
-local COL_LEADER_DIM = theme.rgba(58, 56, 52, 108)
-local COL_BRONZE = theme.rgba(179, 139, 89, 255)
-local COL_BRONZE_DIM = theme.rgba(179, 139, 89, 145)
-local COL_TEXT_BRIGHT = theme.rgba(239, 236, 231, 255)
-local COL_TEXT_ATTN = theme.rgba(213, 212, 208, 255)
-local COL_TEXT_MUTED = theme.rgba(165, 164, 162, 255)
-local COL_TEXT_DIM = theme.rgba(165, 164, 162, 105)
-local COL_TEXT_FAINT = theme.rgba(124, 122, 118, 255)
-local COL_TRACK_BG = theme.rgba(40, 39, 36, 255)
-local COL_LIVE_TEAL = theme.rgba(90, 166, 159, 255)
-
--- Orientation gizmo colors matching site/attribution-view.js GZ.
-local COL_GZ_DISC = theme.rgba(30, 29, 25, 228)
-local COL_GZ_RING = theme.rgba(57, 56, 52, 255)
-local COL_GZ_X = theme.rgba(103, 67, 78, 255)
-local COL_GZ_X_LINE = theme.rgba(136, 90, 103, 255)
-local COL_GZ_X_NEG = theme.rgba(123, 102, 107, 255)
-local COL_GZ_Y = theme.rgba(90, 166, 159, 255)
-local COL_GZ_Y_LINE = theme.rgba(123, 170, 164, 255)
-local COL_GZ_Y_NEG = theme.rgba(78, 88, 87, 255)
-local COL_GZ_Z = theme.rgba(95, 120, 162, 255)
-local COL_GZ_Z_LINE = theme.rgba(88, 111, 143, 255)
-local COL_GZ_Z_NEG = theme.rgba(70, 77, 83, 255)
+-- Semantic palette tokens are read from Sternbild's live `theme` roles inside draw callbacks.
 
 -- Content words matching attribution.py / site/attribution-view.js.
 local WORD_TEXT: { string } = {
@@ -100,7 +69,7 @@ local function draw_scene_jet_bar(x: number, y: number, w: number, h: number): (
 		local sw = if i == steps - 1 then (x + w) - sx else seg_w + 0.5
 		scene.draw_rect_filled(sx, y, sw, h, jet_u32(t))
 	end
-	scene.draw_rect(x, y, w, h, COL_BORDER, 1.0)
+	scene.draw_rect(x, y, w, h, theme.rule, 1.0)
 end
 
 local function draw_canvas_jet_bar(x: number, y: number, w: number, h: number): ()
@@ -112,7 +81,7 @@ local function draw_canvas_jet_bar(x: number, y: number, w: number, h: number): 
 		local sw = if i == steps - 1 then (x + w) - sx else seg_w + 0.5
 		canvas.rect_filled(sx, y, sw, h, jet_u32(t))
 	end
-	canvas.rect(x, y, w, h, COL_BORDER, 1.0)
+	canvas.rect(x, y, w, h, theme.rule, 1.0)
 end
 
 local function focus_strength(focus_word: number, hovered_word: number): number
@@ -302,8 +271,20 @@ end
 
 local function draw_prompt_strip(w: number, h: number, focus_word: number, hovered_word: number): (number, number)
 	local inp = canvas.begin("prompt_strip", w, h)
-	canvas.rect_filled(0.0, 0.0, w, h, COL_BG_CARD)
-	canvas.line(0.0, h - 1.0, w, h - 1.0, COL_BORDER_SOFT, 1.0)
+	local col_bg_card = theme.with_alpha(theme.ground, 242)
+	local col_bg_chip = theme.with_alpha(theme.plate, 225)
+	local col_bg_chip_active = theme.with_alpha(theme.accent, 52)
+	local col_border = theme.rule
+	local col_border_soft = theme.rule_faint
+	local col_bronze = theme.accent
+	local col_text_bright = theme.text
+	local col_text_attn = theme.with_alpha(theme.text, 230)
+	local col_text_dim = theme.with_alpha(theme.secondary, 105)
+	local col_text_faint = theme.faint
+	local col_track_bg = theme.plate_hover
+
+	canvas.rect_filled(0.0, 0.0, w, h, col_bg_card)
+	canvas.line(0.0, h - 1.0, w, h - 1.0, col_border_soft, 1.0)
 
 	local pad_x = 16.0
 	local lh = ui.text_line_height()
@@ -313,14 +294,14 @@ local function draw_prompt_strip(w: number, h: number, focus_word: number, hover
 		pad_x,
 		7.0,
 		"Where does each word of the prompt land in the image? · DAAM cumulative cross-attention",
-		COL_TEXT_ATTN,
+		col_text_attn,
 		false
 	)
 
 	-- Line 2: Clickable & continuously draggable prompt words.
 	local row_y = 30.0
 	local prefix = "Prompt:"
-	canvas.text(pad_x, row_y, prefix, COL_TEXT_FAINT, false)
+	canvas.text(pad_x, row_y, prefix, col_text_faint, false)
 	local cur_x = pad_x + ui.text_width(prefix, false) + 10.0
 
 	local chip_pad_x = 7.0
@@ -346,9 +327,9 @@ local function draw_prompt_strip(w: number, h: number, focus_word: number, hover
 		local is_active = (fs > 0.2 and wt >= 0.35) or (hover_word == w0) or (hovered_word == w0)
 		local is_dim = (focus_word >= -0.5) and (wt < 0.05) and (hover_word ~= w0)
 
-		local bg_col = if is_active then COL_BG_CHIP_ACTIVE else COL_BG_CHIP
-		local border_col = if is_active then COL_BRONZE elseif is_dim then COL_BORDER_SOFT else COL_BORDER
-		local text_col = if is_active then COL_BRONZE elseif is_dim then COL_TEXT_DIM else COL_TEXT_BRIGHT
+		local bg_col = if is_active then col_bg_chip_active else col_bg_chip
+		local border_col = if is_active then col_bronze elseif is_dim then col_border_soft else col_border
+		local text_col = if is_active then col_bronze elseif is_dim then col_text_dim else col_text_bright
 
 		canvas.rounded_rect_filled(cur_x, chip_y, cw, chip_h, 3.0, bg_col)
 		canvas.rounded_rect(cur_x, chip_y, cw, chip_h, 3.0, border_col, if is_active then 1.3 else 1.0)
@@ -356,7 +337,7 @@ local function draw_prompt_strip(w: number, h: number, focus_word: number, hover
 
 		cur_x += cw
 		if WORD_COMMA_AFTER[i] then
-			canvas.text(cur_x + 2.0, row_y, ",", COL_TEXT_FAINT, false)
+			canvas.text(cur_x + 2.0, row_y, ",", col_text_faint, false)
 			cur_x += ui.text_width(",", false) + 7.0
 		else
 			cur_x += 6.0
@@ -370,8 +351,8 @@ local function draw_prompt_strip(w: number, h: number, focus_word: number, hover
 		local hi = math.min(WORD_COUNT - 1, lo + 1)
 		local frac = fc - lo
 		local ind_x = chip_cx[lo + 1] + (chip_cx[hi + 1] - chip_cx[lo + 1]) * frac
-		canvas.line(chip_x0[1], chip_y + chip_h + 3.0, chip_x1[WORD_COUNT], chip_y + chip_h + 3.0, COL_TRACK_BG, 2.0)
-		canvas.circle_filled(ind_x, chip_y + chip_h + 3.0, 3.5, COL_BRONZE)
+		canvas.line(chip_x0[1], chip_y + chip_h + 3.0, chip_x1[WORD_COUNT], chip_y + chip_h + 3.0, col_track_bg, 2.0)
+		canvas.circle_filled(ind_x, chip_y + chip_h + 3.0, 3.5, col_bronze)
 	end
 
 	local next_focus = focus_word
@@ -406,7 +387,14 @@ end
 
 local function draw_word_rail(w: number, h: number, focus_word: number, hovered_word: number): (number, number)
 	local inp = canvas.begin("word_rail", w, h)
-	canvas.rect_filled(0.0, 0.0, w, h, COL_STAGE_DEEP)
+	local col_bronze = theme.accent
+	local col_leader = theme.with_alpha(theme.rule, 230)
+	local col_leader_dim = theme.with_alpha(theme.rule, 108)
+	local col_text_bright = theme.text
+	local col_text_attn = theme.with_alpha(theme.text, 230)
+	local col_text_dim = theme.with_alpha(theme.secondary, 105)
+
+	canvas.rect_filled(0.0, 0.0, w, h, theme.deep)
 	local lh = ui.text_line_height()
 	local track_x = 12.0
 	local label_x = 24.0
@@ -415,7 +403,7 @@ local function draw_word_rail(w: number, h: number, focus_word: number, hovered_
 	local top_y = rail_y[1]
 	local bot_y = rail_y[WORD_COUNT]
 	if bot_y > top_y + 4.0 then
-		canvas.line(track_x, top_y, track_x, bot_y, COL_TRACK_BG, 2.0)
+		canvas.line(track_x, top_y, track_x, bot_y, theme.plate_hover, 2.0)
 	end
 
 	local fs = focus_strength(focus_word, hovered_word)
@@ -435,8 +423,8 @@ local function draw_word_rail(w: number, h: number, focus_word: number, hovered_
 		local is_active = (fs > 0.2 and wt >= 0.35) or (hover_word == w0) or (hovered_word == w0)
 		local is_dim = (focus_word >= -0.5) and (wt < 0.05) and (hover_word ~= w0)
 
-		local tick_col = if is_active then COL_BRONZE elseif is_dim then COL_LEADER_DIM else COL_LEADER
-		local text_col = if is_active then COL_BRONZE elseif is_dim then COL_TEXT_DIM else COL_TEXT_ATTN
+		local tick_col = if is_active then col_bronze elseif is_dim then col_leader_dim else col_leader
+		local text_col = if is_active then col_bronze elseif is_dim then col_text_dim else col_text_attn
 
 		-- Seamless horizontal leader continuation from scene right border (x = 0) into label.
 		canvas.line(0.0, ry, track_x + 4.0, ry, tick_col, if is_active then 1.5 else 1.0)
@@ -453,8 +441,8 @@ local function draw_word_rail(w: number, h: number, focus_word: number, hovered_
 		local hi = math.min(WORD_COUNT - 1, lo + 1)
 		local frac = fc - lo
 		local bead_y = rail_y[lo + 1] + (rail_y[hi + 1] - rail_y[lo + 1]) * frac
-		canvas.circle_filled(track_x, bead_y, 5.0, COL_BRONZE)
-		canvas.circle(track_x, bead_y, 5.0, COL_TEXT_BRIGHT, 1.2)
+		canvas.circle_filled(track_x, bead_y, 5.0, col_bronze)
+		canvas.circle(track_x, bead_y, 5.0, col_text_bright, 1.2)
 	end
 
 	local next_focus = focus_word
@@ -488,9 +476,24 @@ local function draw_gizmo(vp_w: number): (number, number)
 	local radius = 38.0
 	local cx = vp_w - radius - 16.0
 	local cy = radius + 14.0
+	local col_gz_disc = theme.with_alpha(theme.plate, 228)
+	local col_gz_ring = theme.rule
+	local col_text_bright = theme.text
+	local col_x_base = theme.series_color(4)
+	local col_y_base = theme.series_color(2)
+	local col_z_base = theme.series_color(1)
+	local col_gz_x = theme.with_alpha(col_x_base, 220)
+	local col_gz_x_line = col_x_base
+	local col_gz_x_neg = theme.with_alpha(col_x_base, 125)
+	local col_gz_y = col_y_base
+	local col_gz_y_line = theme.with_alpha(col_y_base, 225)
+	local col_gz_y_neg = theme.with_alpha(col_y_base, 120)
+	local col_gz_z = col_z_base
+	local col_gz_z_line = theme.with_alpha(col_z_base, 225)
+	local col_gz_z_neg = theme.with_alpha(col_z_base, 120)
 
-	scene.draw_circle_filled(cx, cy, radius, COL_GZ_DISC)
-	scene.draw_circle(cx, cy, radius, COL_GZ_RING, 1.0)
+	scene.draw_circle_filled(cx, cy, radius, col_gz_disc)
+	scene.draw_circle(cx, cy, radius, col_gz_ring, 1.0)
 
 	local ox, oy = scene.world_to_pixels(0.0, 1.18, 0.0)
 	local xx, xy = scene.world_to_pixels(1.0, 1.18, 0.0)
@@ -531,12 +534,12 @@ local function draw_gizmo(vp_w: number): (number, number)
 		it.neg = neg
 	end
 
-	set_item(1, "X", vx_x, vx_y, depth_x, true, COL_GZ_X, COL_GZ_X_LINE, COL_GZ_X_NEG)
-	set_item(2, "X", -vx_x, -vx_y, -depth_x, false, COL_GZ_X, COL_GZ_X_LINE, COL_GZ_X_NEG)
-	set_item(3, "Y", vy_x, vy_y, depth_y, true, COL_GZ_Y, COL_GZ_Y_LINE, COL_GZ_Y_NEG)
-	set_item(4, "Y", -vy_x, -vy_y, -depth_y, false, COL_GZ_Y, COL_GZ_Y_LINE, COL_GZ_Y_NEG)
-	set_item(5, "Z", vz_x, vz_y, depth_z, true, COL_GZ_Z, COL_GZ_Z_LINE, COL_GZ_Z_NEG)
-	set_item(6, "Z", -vz_x, -vz_y, -depth_z, false, COL_GZ_Z, COL_GZ_Z_LINE, COL_GZ_Z_NEG)
+	set_item(1, "X", vx_x, vx_y, depth_x, true, col_gz_x, col_gz_x_line, col_gz_x_neg)
+	set_item(2, "X", -vx_x, -vx_y, -depth_x, false, col_gz_x, col_gz_x_line, col_gz_x_neg)
+	set_item(3, "Y", vy_x, vy_y, depth_y, true, col_gz_y, col_gz_y_line, col_gz_y_neg)
+	set_item(4, "Y", -vy_x, -vy_y, -depth_y, false, col_gz_y, col_gz_y_line, col_gz_y_neg)
+	set_item(5, "Z", vz_x, vz_y, depth_z, true, col_gz_z, col_gz_z_line, col_gz_z_neg)
+	set_item(6, "Z", -vz_x, -vz_y, -depth_z, false, col_gz_z, col_gz_z_line, col_gz_z_neg)
 
 	table.sort(gizmo_items, function(a: GizmoItem, b: GizmoItem): boolean
 		return a.depth < b.depth
@@ -566,12 +569,12 @@ local function draw_gizmo(vp_w: number): (number, number)
 				end
 			end
 			if not overlaps then
-				scene.draw_text(tx, ty, it.name, COL_TEXT_BRIGHT, false)
+				scene.draw_text(tx, ty, it.name, col_text_bright, false)
 				table.insert(drawn_tx, tx)
 				table.insert(drawn_ty, ty)
 			end
 		else
-			scene.draw_circle_filled(px, py, 4.0, COL_GZ_DISC)
+			scene.draw_circle_filled(px, py, 4.0, col_gz_disc)
 			scene.draw_circle(px, py, 4.0, it.neg, 1.1)
 		end
 	end
@@ -626,27 +629,27 @@ local function draw_readout_card(focus_word: number, hovered_word: number): ()
 	local card_x = 16.0
 	local card_y = 14.0
 	local inner_w = card_w - pad * 2.0
-	local border_col = if is_pinned then COL_BRONZE else COL_BORDER
+	local border_col = if is_pinned then theme.accent else theme.rule
 
-	scene.draw_rect_filled(card_x, card_y, card_w, card_h, COL_BG_CARD)
+	scene.draw_rect_filled(card_x, card_y, card_w, card_h, theme.with_alpha(theme.ground, 242))
 	scene.draw_rect(card_x, card_y, card_w, card_h, border_col, if is_pinned then 1.5 else 1.0)
 
 	local cur_y = card_y + 10.0
-	scene.draw_text(card_x + pad, cur_y, title, if is_pinned then COL_BRONZE else COL_TEXT_BRIGHT, false)
+	scene.draw_text(card_x + pad, cur_y, title, if is_pinned then theme.accent else theme.text, false)
 	cur_y += 18.0
 
-	scene.draw_text(card_x + pad, cur_y, sub, COL_TEXT_MUTED, false)
+	scene.draw_text(card_x + pad, cur_y, sub, theme.secondary, false)
 	cur_y += 20.0
 
 	draw_scene_jet_bar(card_x + pad, cur_y, inner_w, 8.0)
 	cur_y += 12.0
 
 	local max_w = ui.text_width(max_s, true)
-	scene.draw_text(card_x + pad, cur_y, min_s, COL_TEXT_MUTED, true)
-	scene.draw_text(card_x + card_w - pad - max_w, cur_y, max_s, COL_TEXT_MUTED, true)
+	scene.draw_text(card_x + pad, cur_y, min_s, theme.secondary, true)
+	scene.draw_text(card_x + card_w - pad - max_w, cur_y, max_s, theme.secondary, true)
 	cur_y += 18.0
 
-	scene.draw_text(card_x + pad, cur_y, hint, COL_TEXT_FAINT, false)
+	scene.draw_text(card_x + pad, cur_y, hint, theme.faint, false)
 end
 
 -- ---- Project 7 plane corners, compute de-overlapped rail Ys, and draw knee leaders ----
@@ -717,6 +720,9 @@ local function update_and_draw_leaders(
 	end
 
 	local fs = focus_strength(focus_word, hovered_word)
+	local col_bronze = theme.accent
+	local col_leader = theme.with_alpha(theme.rule, 230)
+	local col_leader_dim = theme.with_alpha(theme.rule, 108)
 	for k = 1, WORD_COUNT do
 		local e = rail_entries[k]
 		local i1 = e.w0 + 1
@@ -725,7 +731,7 @@ local function update_and_draw_leaders(
 		local wt = word_weight(e.w0, focus_word, hovered_word)
 		local is_active = (fs > 0.2 and wt >= 0.35) or (hovered_word == e.w0)
 		local is_dim = (focus_word >= -0.5) and (wt < 0.05) and (hovered_word ~= e.w0)
-		local line_col = if is_active then COL_BRONZE elseif is_dim then COL_LEADER_DIM else COL_LEADER
+		local line_col = if is_active then col_bronze elseif is_dim then col_leader_dim else col_leader
 		local line_w = if is_active then 1.5 else 1.0
 
 		local ax = anchor_x[i1]
@@ -748,8 +754,13 @@ local function draw_scrub_canvas(w: number, h: number, cur: CursorInfo, focus_wo
 	local track_y = 40.0
 	local track_h = 8.0
 
-	canvas.rounded_rect_filled(0.0, 0.0, w, h, 4.0, COL_BG_SUBTLE)
-	canvas.rounded_rect(0.0, 0.0, w, h, 4.0, COL_BORDER_SOFT, 1.0)
+	local col_bronze = theme.accent
+	local col_text_bright = theme.text
+	local col_border = theme.rule
+	local col_text_faint = theme.faint
+
+	canvas.rounded_rect_filled(0.0, 0.0, w, h, 4.0, theme.with_alpha(theme.plate, 235))
+	canvas.rounded_rect(0.0, 0.0, w, h, 4.0, theme.rule_faint, 1.0)
 
 	local first_s = math.max(1, cur.first)
 	local latest_s = math.max(first_s, cur.latest)
@@ -768,18 +779,18 @@ local function draw_scrub_canvas(w: number, h: number, cur: CursorInfo, focus_wo
 		startup_tag,
 		word_tag
 	)
-	canvas.text(pad_x, 10.0, header, COL_TEXT_BRIGHT, false)
+	canvas.text(pad_x, 10.0, header, col_text_bright, false)
 
 	local mode_txt = if cur.live then "LIVE" else "SCRUB"
-	local mode_col = if cur.live then COL_LIVE_TEAL else COL_BRONZE
+	local mode_col = if cur.live then theme.series_color(2) else col_bronze
 	local mode_w = ui.text_width(mode_txt, true)
 	canvas.text(w - pad_x - mode_w, 10.0, mode_txt, mode_col, true)
 
 	local span = math.max(1, latest_s - first_s)
 	local frac = math.clamp((cur_s - first_s) / span, 0.0, 1.0)
 
-	canvas.rounded_rect_filled(track_x, track_y, track_w, track_h, 4.0, COL_TRACK_BG)
-	canvas.rounded_rect_filled(track_x, track_y, math.max(6.0, track_w * frac), track_h, 4.0, COL_BRONZE)
+	canvas.rounded_rect_filled(track_x, track_y, track_w, track_h, 4.0, theme.plate_hover)
+	canvas.rounded_rect_filled(track_x, track_y, math.max(6.0, track_w * frac), track_h, 4.0, col_bronze)
 
 	local mid_tick = math.floor((first_s + latest_s) * 0.5)
 	local tick_labels = { first_s, mid_tick, latest_s }
@@ -787,17 +798,17 @@ local function draw_scrub_canvas(w: number, h: number, cur: CursorInfo, focus_wo
 		local tv = tick_labels[k]
 		local tf = math.clamp((tv - first_s) / span, 0.0, 1.0)
 		local tx = track_x + tf * track_w
-		canvas.line(tx, track_y + track_h + 2.0, tx, track_y + track_h + 6.0, COL_BORDER, 1.0)
+		canvas.line(tx, track_y + track_h + 2.0, tx, track_y + track_h + 6.0, col_border, 1.0)
 		local lbl = tostring(tv)
 		local lw = ui.text_width(lbl, true)
 		local lx = math.clamp(tx - lw * 0.5, pad_x, w - pad_x - lw)
-		canvas.text(lx, track_y + track_h + 7.0, lbl, COL_TEXT_FAINT, true)
+		canvas.text(lx, track_y + track_h + 7.0, lbl, col_text_faint, true)
 	end
 
 	local knob_x = track_x + frac * track_w
 	local knob_y = track_y + track_h * 0.5
-	canvas.circle_filled(knob_x, knob_y, 6.5, COL_TEXT_BRIGHT)
-	canvas.circle(knob_x, knob_y, 6.5, COL_BRONZE, 2.0)
+	canvas.circle_filled(knob_x, knob_y, 6.5, col_text_bright)
+	canvas.circle(knob_x, knob_y, 6.5, col_bronze, 2.0)
 
 	if cur.has_history and latest_s > first_s then
 		local in_track = inp.y >= track_y - 16.0 and inp.y <= track_y + track_h + 18.0
@@ -819,7 +830,7 @@ local function draw_legend_strip(w: number, h: number): ()
 	local ty = math.max(2.0, (h - lh) * 0.5)
 	local x = 0.0
 	local low_lbl = "DAAM"
-	canvas.text(x, ty, low_lbl, COL_TEXT_MUTED, false)
+	canvas.text(x, ty, low_lbl, theme.secondary, false)
 	x += ui.text_width(low_lbl, false) + 8.0
 
 	local bar_w = 56.0
@@ -829,10 +840,10 @@ local function draw_legend_strip(w: number, h: number): ()
 
 	local rest = "Low .. High (Jet) · Bronze: focused word · Drag prompt or word rail to scrub · Drag 3D to orbit"
 	if x + ui.text_width(rest, false) <= w then
-		canvas.text(x, ty, rest, COL_TEXT_FAINT, false)
+		canvas.text(x, ty, rest, theme.faint, false)
 	else
 		local short_rest = "Low .. High (Jet) · Bronze: focused word · Drag words to scrub"
-		canvas.text(x, ty, short_rest, COL_TEXT_FAINT, false)
+		canvas.text(x, ty, short_rest, theme.faint, false)
 	end
 	canvas.finish()
 end
@@ -919,20 +930,22 @@ return {
 			if ui.button("Follow Live", 96.0, 26.0) then
 				cursor.follow()
 			end
-			used_btn_w += 108.0
+			used_btn_w = 96.0
 		end
 		if focus_word >= -0.5 then
 			if used_btn_w > 0.0 then
-				ui.same_line(0.0, 10.0)
+				ui.same_line(0.0, theme.gap)
+				used_btn_w += theme.gap
 			end
 			if ui.button("All 7 Words", 96.0, 26.0) then
 				focus_word = -1.0
 				set_focus_and_pick(-1.0)
 			end
-			used_btn_w += 108.0
+			used_btn_w += 96.0
 		end
 		if used_btn_w > 0.0 then
-			ui.same_line(0.0, 12.0)
+			ui.same_line(0.0, theme.pad)
+			used_btn_w += theme.pad
 		end
 		local legend_w = math.max(180.0, avail_w - used_btn_w - 4.0)
 		draw_legend_strip(legend_w, 26.0)
@@ -954,7 +967,7 @@ return {
 				xs = BOUNDS_XS,
 				ys = BOUNDS_YS,
 				zs = BOUNDS_ZS,
-				color = theme.rgba(0, 0, 0, 0),
+				color = theme.with_alpha(theme.deep, 0),
 				width = 1.0,
 			})
 
