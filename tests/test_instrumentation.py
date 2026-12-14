@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
 import torch
@@ -80,17 +82,40 @@ def test_real_diffusers_hook_paths_and_attention_output_equivalence():
     assert not target._forward_hooks
 
 
-def test_capture_refuses_without_mps_before_model_download(tmp_path, monkeypatch):
+@pytest.mark.parametrize("live", [False, True])
+@pytest.mark.parametrize(("cuda", "mps", "expected"), [
+    (True, False, "cuda"),
+    (True, True, "cuda"),
+    (False, True, "mps"),
+    (False, False, None),
+])
+def test_capture_gpu_selection(tmp_path, monkeypatch, live, cuda, mps, expected):
     from diffusers import StableDiffusionPipeline
     from caliper_diffusion import capture
 
-    monkeypatch.setattr(capture, "configure_environment", lambda root: None)
-    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: False)
+    class StopAfterPlacement(Exception):
+        pass
 
-    def unexpected_download(*args, **kwargs):
-        pytest.fail("Model download started before the MPS check")
+    monkeypatch.delenv("CALIPER_LIVE", raising=False)
+    monkeypatch.delenv("CALIPER_RUN_DIR", raising=False)
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    monkeypatch.setattr(capture, "configure_environment", Mock())
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
 
-    monkeypatch.setattr(StableDiffusionPipeline, "from_pretrained", unexpected_download)
-    with pytest.raises(RuntimeError, match="No model download"):
-        capture.run(tmp_path)
+    check_license = Mock()
+    load_pipeline = Mock()
+    load_pipeline.return_value.to.side_effect = StopAfterPlacement
+    monkeypatch.setattr(capture, "ensure_model_license", check_license)
+    monkeypatch.setattr(StableDiffusionPipeline, "from_pretrained", load_pipeline)
+
+    if expected is None:
+        with pytest.raises(RuntimeError, match="No model download"):
+            capture.run(tmp_path, live=live, with_daam=live)
+        check_license.assert_not_called()
+        load_pipeline.assert_not_called()
+    else:
+        with pytest.raises(StopAfterPlacement):
+            capture.run(tmp_path, live=live, with_daam=live)
+        load_pipeline.return_value.to.assert_called_once_with(torch.device(expected))
     assert list(tmp_path.iterdir()) == []

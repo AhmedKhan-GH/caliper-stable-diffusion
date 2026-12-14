@@ -180,6 +180,14 @@ def step_records(timesteps):
     return records
 
 
+def _accelerator_device(torch):
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return None
+
+
 def run(
     root: Path,
     *,
@@ -206,8 +214,9 @@ def run(
     from .instrumentation import CaptureHooks, predict_x0
     from .report import write_report
 
-    if not torch.backends.mps.is_available():
-        raise RuntimeError("MPS GPU is unavailable. No model download or generation was attempted.")
+    device = _accelerator_device(torch)
+    if device is None:
+        raise RuntimeError("No CUDA or MPS GPU is available. No model download or generation was attempted.")
     outputs = (root / "export", root / "proof.png", root / "recording.calrec",
                root / "capture.npz", root / "run.json", root / "final.png")
     if not no_export and any(path.exists() for path in outputs):
@@ -218,7 +227,7 @@ def run(
     pipe = StableDiffusionPipeline.from_pretrained(
         MODEL, revision=MODEL_REVISION, variant="fp16", torch_dtype=torch.float16, use_safetensors=True,
         token=False, cache_dir=os.environ["HF_HUB_CACHE"],
-    ).to("mps")
+    ).to(device)
     mark_demo_models_downloaded()
     if type(pipe.scheduler).__name__ != "PNDMScheduler" or pipe.scheduler.config.prediction_type != "epsilon":
         raise ValueError("The shipped scheduler changed. Review its clean-image estimate before use.")
@@ -323,7 +332,7 @@ def run(
                           generator=torch.Generator(device="cpu").manual_seed(SEED),
                           output_type="latent")
             final_tensor, safety = pipe.run_safety_checker(
-                decode_tensor(result.images), torch.device("mps"), torch.float16,
+                decode_tensor(result.images), device, torch.float16,
             )
             final = pipe.image_processor.postprocess(
                 final_tensor, output_type="pil",
@@ -339,7 +348,8 @@ def run(
     if len(records) != len(frames) or len(frames) != 51:
         raise ValueError("Expected the shipped PNDM schedule with 51 evaluations")
     if no_export:
-        summary = {"evaluations": len(frames), "elapsed_seconds": time.monotonic() - started, "live": live_active}
+        summary = {"evaluations": len(frames), "elapsed_seconds": time.monotonic() - started,
+                   "live": live_active, "device": device.type}
         print(json.dumps(summary), flush=True)
         return summary
     x0 = np.stack(frames)
@@ -352,7 +362,7 @@ def run(
         "seed": SEED, "requested_steps": STEPS, "guidance_scale": 7.5,
         "scheduler": type(pipe.scheduler).__name__, "scheduler_config": dict(pipe.scheduler.config),
         "steps": records, "tokens": tokens[:valid], "conditioning_tokens": tokens, "packages": packages,
-        "device": "mps", "unet_dtype": "float16", "vae_dtype": "float32",
+        "device": device.type, "unet_dtype": "float16", "vae_dtype": "float32",
         "activation_branch": "conditional", "activation_reduction": "channel L2 norm in float32",
         "channel_std": "population, correction=0", "channel_max": "signed maximum",
         "x0_estimate": "(x_t - sqrt(1-alpha_t) * guided_epsilon_t) / sqrt(alpha_t)",

@@ -9,7 +9,7 @@ seed 42.
 
 The recording differs from the example in three ways, each for a stated reason:
 
-- It trains in fp32 on MPS. The README uses fp16 mixed precision on CUDA. The base weights load from the
+- It trains in fp32. The example uses fp16 mixed precision on CUDA. The base weights load from the
   fp16 files of the attribution recording and upcast exactly.
 - The random state of each step comes from ``(seed, step)``. A fork thus sees the same image, crop,
   flip, noise and timestep as its parent at every step, and differs only by its parameters.
@@ -47,6 +47,7 @@ if __package__ in (None, ""):
         PROMPT,
         SEED,
         STEPS,
+        _accelerator_device,
         configure_environment,
         ensure_model_license,
         mark_demo_models_downloaded,
@@ -59,6 +60,7 @@ else:
         PROMPT,
         SEED,
         STEPS,
+        _accelerator_device,
         configure_environment,
         ensure_model_license,
         mark_demo_models_downloaded,
@@ -309,6 +311,10 @@ def register_fork_checkpoint(caliper, run, model, optimizer) -> None:
     optimizer.register_step_pre_hook(fork_checkpoint)
 
 
+def _training_device(torch):
+    return _accelerator_device(torch) or torch.device("cpu")
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(description="Record a LoRA fine-tune of Stable Diffusion 1.5.")
     parser.add_argument(
@@ -345,7 +351,7 @@ def main(argv=None) -> None:
     import caliper
     from caliper import _managed
 
-    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    device = _training_device(torch)
     ensure_model_license(accept_license=args.accept_license)
     pipe = StableDiffusionPipeline.from_pretrained(
         MODEL, revision=MODEL_REVISION, variant="fp16", torch_dtype=torch.float32, use_safetensors=True,
@@ -434,6 +440,7 @@ def main(argv=None) -> None:
 
     try:
         log.write(json.dumps({"event": "start", "run": run.id if run else None, "parent": run.parent if run else None,
+                              "device": device.type,
                               "start": start, "steps": args.steps, "lr": optimizer.param_groups[0]["lr"],
                               "groups": list(groups), "images": len(images), "caption": CAPTION}) + "\n")
 

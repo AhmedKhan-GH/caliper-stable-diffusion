@@ -28,6 +28,18 @@ from caliper_diffusion.finetune import (
 )
 
 
+@pytest.mark.parametrize(("cuda", "mps", "expected"), [
+    (True, False, "cuda"),
+    (True, True, "cuda"),
+    (False, True, "mps"),
+    (False, False, "cpu"),
+])
+def test_training_device_selection(monkeypatch, cuda, mps, expected):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
+    assert finetune._training_device(torch) == torch.device(expected)
+
+
 @pytest.mark.parametrize("legacy_env", [False, True])
 @pytest.mark.parametrize("already_kept", [False, True])
 def test_scheduled_fork_retains_exact_weights_before_update(tmp_path, monkeypatch, legacy_env, already_kept):
