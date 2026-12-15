@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import secrets
+import sys
 import time
 from types import MethodType
 from typing import Mapping, Sequence
@@ -78,6 +79,18 @@ def _writable_array(values: np.ndarray, dtype) -> np.ndarray:
     if not array.flags.writeable:
         array = array.copy()
     return array
+
+
+def _holder_device_and_scope(caliper, torch, *, platform: str | None = None):
+    """Return the holder tensor device and allocation context manager."""
+    plat = sys.platform if platform is None else platform
+    cuda_pool = getattr(getattr(caliper, "_programs", None), "_cuda_pool", None)
+    if plat == "linux" and torch.cuda.is_available() and callable(cuda_pool):
+        device = torch.device("cuda")
+        return device, cuda_pool(device)
+    if torch.backends.mps.is_available():
+        return torch.device("mps"), nullcontext()
+    return torch.device("cpu"), nullcontext()
 
 
 def _write_link_file(path: str | Path, url: str) -> None:
@@ -363,6 +376,8 @@ class LiveDiffusionStream(AbstractContextManager):
         if programs is None or not getattr(programs, "ACTIVE", False):
             return
         warmup = int(getattr(programs, "WARMUP_STEPS", 0))
+        if warmup <= 0 and any(state == "waiting" for state in self._installed_program_states()):
+            warmup = 1
         for _ in range(max(0, warmup)):
             self._caliper.step(0)
 
@@ -391,7 +406,7 @@ class LiveDiffusionStream(AbstractContextManager):
             print(self.server.url, flush=True)
 
         if self.include_slabs or self.include_daam:
-            device = torch.device("mps") if torch.backends.mps.is_available() else torch.device("cpu")
+            device, holder_scope = _holder_device_and_scope(caliper, torch)
             include_slabs = self.include_slabs
             include_daam = self.include_daam
             num_words = max(1, len(self.word_labels))
@@ -421,7 +436,8 @@ class LiveDiffusionStream(AbstractContextManager):
                         x0_rgba[..., 3].fill_(255)
                         self.register_buffer("x0_full", x0_rgba)
 
-            self._holder = _StreamTensorHolder()
+            with holder_scope:
+                self._holder = _StreamTensorHolder()
             self._watch = caliper.watch(
                 self._holder,
                 optimizer=None,
@@ -453,6 +469,7 @@ class LiveDiffusionStream(AbstractContextManager):
                     last_count = self._subscription_count()
                     last_progs = tuple(self._installed_program_states())
                     stable_since = time.monotonic() if (last_count > 0 or last_progs) else None
+                    warmed_waiting = False
                     while time.monotonic() < grace_end:
                         count = self._subscription_count()
                         progs = tuple(self._installed_program_states())
@@ -461,10 +478,15 @@ class LiveDiffusionStream(AbstractContextManager):
                             last_progs = progs
                             stable_since = time.monotonic() if (count > 0 or progs) else None
                         elif stable_since is not None and time.monotonic() - stable_since >= 0.08:
+                            if any(s == "waiting" for s in progs) and not warmed_waiting:
+                                warmed_waiting = True
+                                self._warmup_programs()
+                                progs = tuple(self._installed_program_states())
+                                last_progs = progs
                             if not any(s == "waiting" for s in progs):
                                 break
                         time.sleep(0.01)
-                    if self._installed_program_states():
+                    if not warmed_waiting and self._installed_program_states():
                         self._warmup_programs()
                     break
                 time.sleep(0.02)

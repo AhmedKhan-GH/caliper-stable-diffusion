@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import stat
+import sys
 import threading
 import time
+import tomllib
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
@@ -22,6 +26,7 @@ from caliper_diffusion.live_stream import (
     ATTENTION_VIEW_NAMES,
     DaamAccumulator,
     LiveDiffusionStream,
+    _holder_device_and_scope,
     extract_words,
     is_live_enabled,
 )
@@ -696,3 +701,307 @@ def test_live_stream_republish_after_inference_mode_succeeds(
             )
         # Simulates _hold_after_finish running after torch.inference_mode() exits in capture.py.
         stream._republish_last_snapshots()
+
+
+def test_holder_device_and_scope_selection_and_enter_ordering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool_calls: list[torch.device] = []
+    sentinel_scope = object()
+
+    def fake_cuda_pool(device: torch.device):
+        pool_calls.append(device)
+        return sentinel_scope
+
+    fake_caliper_with_pool = SimpleNamespace(_programs=SimpleNamespace(_cuda_pool=fake_cuda_pool))
+    fake_caliper_no_pool = SimpleNamespace(_programs=SimpleNamespace())
+
+    def make_fake_torch(*, cuda: bool, mps: bool):
+        return SimpleNamespace(
+            device=torch.device,
+            cuda=SimpleNamespace(is_available=lambda: cuda),
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps)),
+        )
+
+    # Linux CUDA with _cuda_pool available selects cuda and enters _cuda_pool(cuda).
+    dev, scope = _holder_device_and_scope(
+        fake_caliper_with_pool,
+        make_fake_torch(cuda=True, mps=False),
+        platform="linux",
+    )
+    assert dev == torch.device("cuda")
+    assert scope is sentinel_scope
+    assert pool_calls == [torch.device("cuda")]
+
+    # macOS MPS never calls _cuda_pool and keeps mps + nullcontext().
+    pool_calls.clear()
+    dev, scope = _holder_device_and_scope(
+        fake_caliper_with_pool,
+        make_fake_torch(cuda=True, mps=True),
+        platform="darwin",
+    )
+    assert dev == torch.device("mps")
+    assert isinstance(scope, nullcontext)
+    assert pool_calls == []
+
+    # Pre-#407 Caliper (missing _cuda_pool) falls back cleanly to cpu + nullcontext().
+    dev, scope = _holder_device_and_scope(
+        fake_caliper_no_pool,
+        make_fake_torch(cuda=True, mps=False),
+        platform="linux",
+    )
+    assert dev == torch.device("cpu")
+    assert isinstance(scope, nullcontext)
+
+    # No GPU available falls back cleanly to cpu + nullcontext() without calling _cuda_pool.
+    dev, scope = _holder_device_and_scope(
+        fake_caliper_with_pool,
+        make_fake_torch(cuda=False, mps=False),
+        platform="linux",
+    )
+    assert dev == torch.device("cpu")
+    assert isinstance(scope, nullcontext)
+    assert pool_calls == []
+
+    # Verify LiveDiffusionStream.__enter__ enters _cuda_pool strictly around the 5 holder allocations
+    # and exits before caliper.watch() and pre_offer().
+    caliper = pytest.importorskip("caliper")
+    caliper_dir = tmp_path / "caliper-mock-cuda"
+    caliper_dir.mkdir()
+    monkeypatch.setenv("CALIPER_DATA_DIR", str(caliper_dir))
+    monkeypatch.setenv("CALIPER_SESSION", "0")
+    monkeypatch.delenv("CALIPER_NETIO", raising=False)
+    monkeypatch.delenv("CALIPER_TEST_NO_WINDOW", raising=False)
+
+    events: list[tuple] = []
+    in_pool = False
+
+    @contextmanager
+    def tracked_pool(device: torch.device):
+        nonlocal in_pool
+        events.append(("pool_enter", device))
+        in_pool = True
+        try:
+            yield
+        finally:
+            in_pool = False
+            events.append(("pool_exit", device))
+
+    real_zeros = torch.zeros
+    real_watch = caliper.watch
+    real_pre_offer = LiveDiffusionStream.pre_offer
+
+    def fake_zeros(shape, *args, dtype=None, device=None, **kwargs):
+        if device == torch.device("cuda"):
+            events.append(("alloc", tuple(shape), dtype, device, in_pool))
+            return real_zeros(shape, *args, dtype=dtype, device="cpu", **kwargs)
+        return real_zeros(shape, *args, dtype=dtype, device=device, **kwargs)
+
+    def tracked_watch(*args, **kwargs):
+        events.append(("watch", in_pool))
+        return real_watch(*args, **kwargs)
+
+    def tracked_pre_offer(self):
+        events.append(("pre_offer", in_pool))
+        return real_pre_offer(self)
+
+    import caliper_diffusion.live_stream as live_stream_mod
+
+    monkeypatch.setattr(live_stream_mod.sys, "platform", "linux")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(caliper._programs, "_cuda_pool", tracked_pool, raising=False)
+    monkeypatch.setattr(torch, "zeros", fake_zeros)
+    monkeypatch.setattr(caliper, "watch", tracked_watch)
+    monkeypatch.setattr(LiveDiffusionStream, "pre_offer", tracked_pre_offer)
+
+    with LiveDiffusionStream(
+        valid_tokens=len(REEF_TOKENS),
+        words=REEF_WORDS,
+        include_slabs=True,
+        include_daam=True,
+        wait_viewer=0.0,
+    ) as stream:
+        assert stream._holder is not None
+        assert tuple(stream._holder.slabs_packed.shape) == (468, 64)
+        assert stream._holder.slabs_packed.dtype == torch.float32
+        assert tuple(stream._holder.slab_stats.shape) == (18, 6)
+        assert stream._holder.slab_stats.dtype == torch.float32
+        assert tuple(stream._holder.daam_words.shape) == (448, 64)
+        assert stream._holder.daam_words.dtype == torch.float32
+        assert tuple(stream._holder.daam_ranges.shape) == (7, 3)
+        assert stream._holder.daam_ranges.dtype == torch.float32
+        assert tuple(stream._holder.x0_full.shape) == (512, 512, 4)
+        assert stream._holder.x0_full.dtype == torch.uint8
+        assert bool((stream._holder.x0_full[..., 3] == 255).all())
+        assert bool((stream._holder.x0_full[..., :3] == 0).all())
+
+    assert events == [
+        ("pool_enter", torch.device("cuda")),
+        ("alloc", (468, 64), torch.float32, torch.device("cuda"), True),
+        ("alloc", (18, 6), torch.float32, torch.device("cuda"), True),
+        ("alloc", (448, 64), torch.float32, torch.device("cuda"), True),
+        ("alloc", (7, 3), torch.float32, torch.device("cuda"), True),
+        ("alloc", (512, 512, 4), torch.uint8, torch.device("cuda"), True),
+        ("pool_exit", torch.device("cuda")),
+        ("watch", False),
+        ("pre_offer", False),
+    ]
+
+
+def test_wait_viewer_warms_waiting_programs_once_without_spinning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    caliper = pytest.importorskip("caliper")
+    caliper_dir = tmp_path / "caliper-wait-warm"
+    caliper_dir.mkdir()
+    monkeypatch.setenv("CALIPER_DATA_DIR", str(caliper_dir))
+    monkeypatch.setenv("CALIPER_SESSION", "0")
+    monkeypatch.delenv("CALIPER_NETIO", raising=False)
+    monkeypatch.delenv("CALIPER_TEST_NO_WINDOW", raising=False)
+
+    states = ["waiting"]
+    step_calls: list[int] = []
+    warmup_calls = 0
+
+    def fake_step(step_index: int) -> None:
+        step_calls.append(step_index)
+        states[:] = ["running"]
+
+    stream = LiveDiffusionStream(
+        valid_tokens=len(REEF_TOKENS),
+        words=REEF_WORDS,
+        include_slabs=False,
+        include_attention=False,
+        include_daam=False,
+        wait_viewer=2.5,
+    )
+    monkeypatch.setattr(stream, "_viewer_attached", lambda: True)
+    monkeypatch.setattr(stream, "_subscription_count", lambda: 1)
+    monkeypatch.setattr(stream, "_installed_program_states", lambda: list(states))
+    monkeypatch.setattr(caliper._programs, "ACTIVE", True, raising=False)
+    monkeypatch.setattr(caliper, "step", fake_step)
+
+    orig_warmup = LiveDiffusionStream._warmup_programs
+
+    def tracked_warmup(self) -> None:
+        nonlocal warmup_calls
+        warmup_calls += 1
+        orig_warmup(self)
+
+    monkeypatch.setattr(LiveDiffusionStream, "_warmup_programs", tracked_warmup)
+
+    started = time.monotonic()
+    with stream:
+        elapsed = time.monotonic() - started
+
+    assert warmup_calls == 1
+    assert step_calls == [0]
+    assert states == ["running"]
+    assert elapsed < 1.0, f"wait_viewer spun instead of exiting promptly after warmup: {elapsed:.2f}s"
+
+
+def test_live_stream_linux_cuda_pool_and_vulkan_pieces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sys.platform != "linux" or not torch.cuda.is_available():
+        pytest.skip("Requires Linux with CUDA")
+    caliper = pytest.importorskip("caliper")
+    producer = pytest.importorskip("caliper._producer")
+    if not callable(getattr(producer, "cuda_generation", None)):
+        pytest.skip("Requires caliper._producer.cuda_generation")
+
+    from caliper_diffusion.app import INSTRUMENTS_DIR, PIECES_DIR
+
+    caliper_dir = tmp_path / "caliper-cuda-pool"
+    caliper_dir.mkdir()
+    monkeypatch.setenv("CALIPER_DATA_DIR", str(caliper_dir))
+    monkeypatch.setenv("CALIPER_SESSION", "0")
+    monkeypatch.delenv("CALIPER_NETIO", raising=False)
+    monkeypatch.delenv("CALIPER_TEST_NO_WINDOW", raising=False)
+
+    expected_buffers = {
+        "slabs_packed": ((468, 64), torch.float32),
+        "slab_stats": ((18, 6), torch.float32),
+        "daam_words": ((448, 64), torch.float32),
+        "daam_ranges": ((7, 3), torch.float32),
+        "x0_full": ((512, 512, 4), torch.uint8),
+    }
+    piece_specs = (
+        ("unet", "unet_slabs"),
+        ("word_attribution", "word_attribution_layers"),
+    )
+
+    with LiveDiffusionStream(
+        valid_tokens=11,
+        words=["a", "coral", "reef", "underwater", "photograph", "soft", "light"],
+        include_slabs=True,
+        include_daam=True,
+        wait_viewer=0.0,
+    ) as stream:
+        assert stream._holder is not None
+        initial_identity: dict[str, tuple[int, int]] = {}
+        for name, (shape, dtype) in expected_buffers.items():
+            buf = getattr(stream._holder, name)
+            assert buf.is_cuda, f"{name} is not on CUDA: {buf.device}"
+            assert buf.is_contiguous(), f"{name} is not contiguous"
+            assert tuple(buf.shape) == shape
+            assert buf.dtype == dtype
+            gen = int(producer.cuda_generation(buf))
+            assert gen > 0, f"{name} expected positive CUDA pool generation, got {gen}"
+            initial_identity[name] = (buf.data_ptr(), gen)
+        assert bool((stream._holder.x0_full[..., 3] == 255).all())
+
+        for folder, pid in piece_specs:
+            blueprint = tomllib.loads(
+                (INSTRUMENTS_DIR / folder / f"{folder}.blueprint.toml").read_text(encoding="utf-8")
+            )
+            prog_cfg = next(prog for prog in blueprint["program"] if prog["id"] == pid)
+            piece_dir = PIECES_DIR / pid / str(prog_cfg["piece"]["version"])
+            manifest = tomllib.loads((piece_dir / "piece.toml").read_text(encoding="utf-8"))
+            derive_src = (piece_dir / "derive.wgsl").read_text(encoding="utf-8")
+            installed = caliper._programs.install_piece(
+                pid,
+                piece=prog_cfg["piece"],
+                manifest=manifest,
+                bind=prog_cfg["bind"],
+                params=prog_cfg.get("params"),
+                panel=prog_cfg.get("panel"),
+                derive=derive_src,
+            )
+            assert installed["state"] == "compiled", installed
+            assert installed.get("error") is None, installed
+
+        rng = np.random.default_rng(2026)
+        for step in (1, 2):
+            slab_maps, slab_ch, attention, x0_128, x0_512, daam_words, daam_tokens, word_indices = (
+                _synthetic_eval_payload(step, rng)
+            )
+            stream.publish_evaluation(
+                step,
+                inference_step=1,
+                timestep=981 - (step - 1) * 20,
+                startup_correction=(step == 2),
+                x0_128=x0_128,
+                x0_512=x0_512,
+                slab_maps=slab_maps,
+                slab_channel_stats=slab_ch,
+                attention=attention,
+                daam_words_3d=daam_words,
+                daam_tokens_3d=daam_tokens,
+                daam_word_indices=word_indices,
+            )
+            for name, (ptr, gen) in initial_identity.items():
+                buf = getattr(stream._holder, name)
+                assert buf.data_ptr() == ptr, f"{name} data_ptr changed at step {step}"
+                assert int(producer.cuda_generation(buf)) == gen, (
+                    f"{name} cuda_generation changed at step {step}"
+                )
+
+        statuses = {item["id"]: item for item in caliper._programs.status()}
+        for _, pid in piece_specs:
+            status = statuses[pid]
+            assert status["state"] == "running", status
+            assert status["last_step"] == 2, status
+            assert status["runs"] >= 2, status
+            assert status.get("error") is None, status
+            assert int(status.get("failed_passes") or 0) == 0, status
